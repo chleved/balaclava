@@ -113,6 +113,9 @@ class PlaywrightBrowser:
 
     async def navigate(self, url: str) -> str:
         await self._call("browser_navigate", {"url": url})
+        return await self.current_url()
+
+    async def current_url(self) -> str:
         result = await self._evaluate("() => ({ url: location.href })")
         if not isinstance(result, dict) or not isinstance(result.get("url"), str):
             raise PlaywrightConnectionError("Playwright did not return the current page address.")
@@ -125,6 +128,9 @@ class PlaywrightBrowser:
             f"() => new RegExp({expression}, {json.dumps(flags)}).test(document.body?.innerText ?? '')"
         )
         return result is True
+
+    async def has_selector(self, selector: str) -> bool:
+        return await self._evaluate(f"() => !!document.querySelector({json.dumps(selector)})") is True
 
     async def visible_selector(self, selector: str) -> bool:
         expression = json.dumps(selector)

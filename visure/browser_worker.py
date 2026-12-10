@@ -5,7 +5,13 @@ from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
 
-from .geoweb import GeowebCheckError, LoginState, check_login
+from .geoweb import (
+    AUTHENTICATED_SELECTOR,
+    GeowebCheckError,
+    LoginState,
+    check_login,
+    confirm_geoweb_session,
+)
 from .playwright_mcp import PlaywrightConnectionError, connect_browser
 
 logger = logging.getLogger(__name__)
@@ -53,8 +59,13 @@ class BrowserWorker(QThread):
                             self.pending.clear()
                             self.status.emit("Checking the Geoweb session")
                             try:
-                                selector = os.environ.get("VISURE_GEOWEB_AUTHENTICATED_SELECTOR")
+                                selector = os.environ.get(
+                                    "VISURE_GEOWEB_AUTHENTICATED_SELECTOR", AUTHENTICATED_SELECTOR
+                                )
                                 state = await check_login(browser, selector)
+                                if state is LoginState.SIGNED_IN:
+                                    self.status.emit("Confirming the authenticated Geoweb page")
+                                    await confirm_geoweb_session(browser, selector)
                             except GeowebCheckError as error:
                                 self.completed.emit(str(error))
                                 continue

@@ -11,7 +11,9 @@ SERVICES_URL = "https://www.geoweb.it/PortaleGeoweb/Private/serviziPage.aspx?v=3
 HOME_URL = "https://www.geoweb.it/"
 SERVICES_PATH = urlsplit(SERVICES_URL).path.casefold()
 PUBLIC_PATH = "/portalegeoweb/public/index.aspx"
+PRIVATE_PATH = "/portalegeoweb/private/"
 EXPIRED_TEXT = re.compile(r"\bsessione?\s+scaduta\b", re.IGNORECASE)
+AUTHENTICATED_SELECTOR = 'a[href*="apriServizio.aspx?idServizio=1"]'
 LOGIN_BUTTON = "#accedi"
 LOGIN_DIALOG = "#Modal-accesso"
 
@@ -19,7 +21,11 @@ LOGIN_DIALOG = "#Modal-accesso"
 class Browser(Protocol):
     async def navigate(self, url: str) -> str: ...
 
+    async def current_url(self) -> str: ...
+
     async def visible_text(self, pattern: re.Pattern[str]) -> bool: ...
+
+    async def has_selector(self, selector: str) -> bool: ...
 
     async def visible_selector(self, selector: str) -> bool: ...
 
@@ -46,7 +52,8 @@ def _is_geoweb(url: str) -> bool:
 def _log_destination(url: str) -> str:
     parts = urlsplit(url)
     known_paths = {
-        "/", SERVICES_PATH, PUBLIC_PATH, "/portalegeoweb/oops/oopspage.aspx"
+        "/", SERVICES_PATH, PUBLIC_PATH, f"{PRIVATE_PATH}index.aspx",
+        "/portalegeoweb/oops/oopspage.aspx",
     }
     if _is_geoweb(url) and parts.path.casefold() in known_paths:
         return f"{parts.hostname}{parts.path}"
@@ -79,7 +86,7 @@ async def check_login(browser: Browser, authenticated_selector: str | None) -> L
             signed_in = bool(
                 path == SERVICES_PATH
                 and authenticated_selector
-                and await browser.visible_selector(authenticated_selector)
+                and await browser.has_selector(authenticated_selector)
             )
             logger.info(
                 "step=1 phase=%s check=authenticated_page matched=%s marker_configured=%s",
@@ -113,3 +120,23 @@ async def check_login(browser: Browser, authenticated_selector: str | None) -> L
             phase, type(error).__name__, (monotonic() - started) * 1000,
         )
         raise
+
+
+async def confirm_geoweb_session(browser: Browser, authenticated_selector: str) -> None:
+    logger.info("step=2 phase=confirm_geoweb status=started")
+    destination = await browser.current_url()
+    on_geoweb = _is_geoweb(destination)
+    logger.info(
+        "step=2 phase=confirm_geoweb check=geoweb_host matched=%s destination=%s",
+        on_geoweb, _log_destination(destination),
+    )
+    if not on_geoweb:
+        raise GeowebCheckError("The current tab is outside Geoweb.")
+    private_page = urlsplit(destination).path.casefold().startswith(PRIVATE_PATH)
+    marker = private_page and await browser.has_selector(authenticated_selector)
+    logger.info(
+        "step=2 phase=confirm_geoweb check=authenticated_page private_page=%s marker=%s outcome=%s",
+        private_page, marker, "verified" if marker else "failed",
+    )
+    if not marker:
+        raise GeowebCheckError("The current Geoweb page could not confirm an authenticated session.")

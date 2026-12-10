@@ -10,6 +10,7 @@ from visure.geoweb import (
     GeowebCheckError,
     LoginState,
     check_login,
+    confirm_geoweb_session,
 )
 
 PUBLIC_URL = "https://www.geoweb.it/PortaleGeoweb/public/index.aspx"
@@ -29,6 +30,12 @@ class FakeBrowser:
 
     async def visible_text(self, pattern: re.Pattern[str]) -> bool:
         return bool(pattern.search(self.page_text))
+
+    async def current_url(self) -> str:
+        return self.services_destination
+
+    async def has_selector(self, selector: str) -> bool:
+        return selector in self.visible
 
     async def visible_selector(self, selector: str) -> bool:
         return selector in self.visible
@@ -87,3 +94,17 @@ class StepOneTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(selectors=selectors):
                 with self.assertRaisesRegex(GeowebCheckError, message):
                     await check_login(FakeBrowser(EXPIRED_URL, "Sessione scaduta", selectors), None)
+
+    async def test_phase_two_accepts_geoweb_private_index(self) -> None:
+        browser = FakeBrowser(
+            "https://www.geoweb.it/PortaleGeoweb/private/index.aspx", visible={"#signed-in"}
+        )
+        with self.assertLogs("visure.geoweb") as captured:
+            await confirm_geoweb_session(browser, "#signed-in")
+        self.assertIn("outcome=verified", "\n".join(captured.output))
+        self.assertEqual(browser.actions, [])
+
+    async def test_phase_two_rejects_foreign_host_and_public_page(self) -> None:
+        for url in ("https://geoweb.it.example.org/PortaleGeoweb/private/index.aspx", PUBLIC_URL):
+            with self.subTest(url=url), self.assertRaises(GeowebCheckError):
+                await confirm_geoweb_session(FakeBrowser(url, visible={"#signed-in"}), "#signed-in")
