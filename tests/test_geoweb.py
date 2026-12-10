@@ -6,15 +6,18 @@ from visure.geoweb import (
     HOME_URL,
     LOGIN_BUTTON,
     LOGIN_DIALOG,
+    OPEN_SISTER_URL,
     SERVICES_URL,
     GeowebCheckError,
     LoginState,
     check_login,
     confirm_geoweb_session,
+    open_sister_service,
 )
 
 PUBLIC_URL = "https://www.geoweb.it/PortaleGeoweb/public/index.aspx"
 EXPIRED_URL = "https://www.geoweb.it/PortaleGeoweb/oops/oopsPage.aspx?token=private-test-value"
+SISTER_URL = "https://sister3.agenziaentrate.gov.it/Servizi/"
 
 
 @dataclass
@@ -23,22 +26,29 @@ class FakeBrowser:
     page_text: str = ""
     visible: set[str] = field(default_factory=set)
     actions: list[tuple[str, str]] = field(default_factory=list)
+    current: str | None = None
+    sister_destination: str = SISTER_URL
 
     async def navigate(self, url: str) -> str:
         self.actions.append(("navigate", url))
+        if url == OPEN_SISTER_URL:
+            return self.sister_destination
         return self.services_destination if url == SERVICES_URL else PUBLIC_URL
 
     async def visible_text(self, pattern: re.Pattern[str]) -> bool:
         return bool(pattern.search(self.page_text))
 
     async def current_url(self) -> str:
-        return self.services_destination
+        return self.current or self.services_destination
 
     async def has_selector(self, selector: str) -> bool:
         return selector in self.visible
 
     async def visible_selector(self, selector: str) -> bool:
         return selector in self.visible
+
+    async def visible_control(self, label: str) -> bool:
+        return label in self.visible
 
     async def click(self, selector: str) -> None:
         self.actions.append(("click", selector))
@@ -95,16 +105,45 @@ class StepOneTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(GeowebCheckError, message):
                     await check_login(FakeBrowser(EXPIRED_URL, "Sessione scaduta", selectors), None)
 
-    async def test_phase_two_accepts_geoweb_private_index(self) -> None:
+    async def test_phase_two_opens_services_from_an_arbitrary_landing_page(self) -> None:
         browser = FakeBrowser(
-            "https://www.geoweb.it/PortaleGeoweb/private/index.aspx", visible={"#signed-in"}
+            SERVICES_URL, visible={"#signed-in"}, current="https://www.geoweb.it/another-url"
         )
         with self.assertLogs("visure.geoweb") as captured:
-            await confirm_geoweb_session(browser, "#signed-in")
+            self.assertIs(await confirm_geoweb_session(browser, "#signed-in"), LoginState.SIGNED_IN)
         self.assertIn("outcome=verified", "\n".join(captured.output))
+        self.assertEqual(browser.actions, [("navigate", SERVICES_URL)])
+
+    async def test_phase_two_skips_navigation_if_already_on_services(self) -> None:
+        browser = FakeBrowser(SERVICES_URL, visible={"#signed-in"})
+        self.assertIs(await confirm_geoweb_session(browser, "#signed-in"), LoginState.SIGNED_IN)
         self.assertEqual(browser.actions, [])
 
-    async def test_phase_two_rejects_foreign_host_and_public_page(self) -> None:
+    async def test_phase_two_rejects_foreign_host_and_public_page_as_destinations(self) -> None:
         for url in ("https://geoweb.it.example.org/PortaleGeoweb/private/index.aspx", PUBLIC_URL):
             with self.subTest(url=url), self.assertRaises(GeowebCheckError):
                 await confirm_geoweb_session(FakeBrowser(url, visible={"#signed-in"}), "#signed-in")
+
+    async def test_phase_two_restarts_phase_one_if_the_session_expires(self) -> None:
+        browser = FakeBrowser(EXPIRED_URL, "Sessione scaduta", {LOGIN_BUTTON, LOGIN_DIALOG})
+        with self.assertLogs("visure.geoweb") as captured:
+            state = await confirm_geoweb_session(browser, "#signed-in")
+        self.assertIs(state, LoginState.MANUAL_LOGIN)
+        self.assertIn("outcome=restart_step_1", "\n".join(captured.output))
+        self.assertEqual(browser.actions, [
+            ("navigate", SERVICES_URL), ("navigate", SERVICES_URL), ("navigate", HOME_URL),
+            ("click", LOGIN_BUTTON),
+        ])
+
+    async def test_phase_three_verifies_conferma_without_clicking(self) -> None:
+        browser = FakeBrowser(SERVICES_URL, visible={"Conferma"})
+        await open_sister_service(browser)
+        self.assertEqual(browser.actions, [("navigate", OPEN_SISTER_URL)])
+
+    async def test_phase_three_reports_wrong_destination_and_missing_conferma(self) -> None:
+        for destination, message in (
+            ("https://sister3.agenziaentrate.gov.it.example.org/Servizi/", "expected Sister"),
+            (SISTER_URL, "Conferma control was missing"),
+        ):
+            with self.subTest(destination=destination), self.assertRaisesRegex(GeowebCheckError, message):
+                await open_sister_service(FakeBrowser(SERVICES_URL, sister_destination=destination))

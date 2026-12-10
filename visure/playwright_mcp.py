@@ -144,5 +144,17 @@ class PlaywrightBrowser:
             await asyncio.sleep(0.2)
         return False
 
+    async def visible_control(self, label: str) -> bool:
+        expected = json.dumps(label.casefold())
+        result = await self._evaluate(
+            "() => [...document.querySelectorAll('button, input[type=submit], "
+            "input[type=button], a, [role=button]')].some(element => "
+            "element.getClientRects().length > 0 && "
+            "getComputedStyle(element).visibility === 'visible' && "
+            "(element.getAttribute('aria-label') || element.innerText || element.value || '')"
+            f".trim().toLowerCase() === {expected})"
+        )
+        return result is True
+
     async def click(self, selector: str) -> None:
         await self._call("browser_click", {"target": selector})

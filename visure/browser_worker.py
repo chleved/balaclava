@@ -11,6 +11,7 @@ from .geoweb import (
     LoginState,
     check_login,
     confirm_geoweb_session,
+    open_sister_service,
 )
 from .playwright_mcp import PlaywrightConnectionError, connect_browser
 
@@ -65,14 +66,20 @@ class BrowserWorker(QThread):
                                 state = await check_login(browser, selector)
                                 if state is LoginState.SIGNED_IN:
                                     self.status.emit("Confirming the authenticated Geoweb page")
-                                    await confirm_geoweb_session(browser, selector)
+                                    state = await confirm_geoweb_session(browser, selector)
+                                if state is LoginState.SIGNED_IN:
+                                    self.status.emit("Opening Sister and checking Conferma")
+                                    await open_sister_service(browser)
                             except GeowebCheckError as error:
                                 self.completed.emit(str(error))
                                 continue
+                            except PlaywrightConnectionError as error:
+                                self.completed.emit(str(error))
+                                break
                             if state is LoginState.MANUAL_LOGIN:
                                 self.completed.emit("Sign in to Geoweb in Chrome, then click Verify Log In again")
                             else:
-                                self.completed.emit("Geoweb login verified")
+                                self.completed.emit("Sister is ready. Conferma is visible.")
                 except Exception as error:
                     self.pending.clear()
                     logger.warning("phase=browser_session outcome=failed error_type=%s", type(error).__name__)

@@ -33,10 +33,10 @@ Install Chrome and the [Playwright extension](https://github.com/microsoft/playw
 1. Open `https://www.geoweb.it/PortaleGeoweb/Private/serviziPage.aspx?v=3`. The protected services page contains a link to `apriServizio.aspx?idServizio=1`. The live signed-out page redirects to `/PortaleGeoweb/oops/oopsPage.aspx` and displays “SESSIONE SCADUTA”.
    1. If the session has expired, open `https://www.geoweb.it/`. The usual redirect is to `https://www.geoweb.it/PortaleGeoweb/public/index.aspx`. Use the landing page regardless of whether that redirect occurs.
    2. Click the visible “Accedi” button (`#accedi`). Geoweb opens `#Modal-accesso` in the same tab for manual login.
-2. Confirm that the current HTTPS hostname is `geoweb.it` or a subdomain of it and that the private page contains the Sister service link. Geoweb lands at `/PortaleGeoweb/private/index.aspx` after manual sign-in.
-3. Open `https://www.geoweb.it/PortaleGeoweb/Private/apriServizio.aspx?idServizio=1`. On success, expect `https://sister3.agenziaentrate.gov.it/Servizi/` with “Conferma” visible. If the destination or control is unexpected, report the failure for the user to resolve. Automated recovery for login failures and unexpected redirects is deferred.
+2. Verify the protected services URL directly. If Chrome is already on that page, check it in place. Otherwise navigate to it from the current page. If Geoweb displays “Sessione scaduta”, return to step 1.
+3. Open `https://www.geoweb.it/PortaleGeoweb/Private/apriServizio.aspx?idServizio=1`. Verify that the destination is `https://sister3.agenziaentrate.gov.it/Servizi/` and that the “Conferma” control is visible. Report any unexpected destination or missing control in the status bar.
 4. Click “Conferma” using `<CONFERMA_SELECTOR>`.
 
-Checkpoints 3–4 are documented for future implementation. Checkpoints 5–8 are pending research. The activity log records Playwright calls, destinations, checked markers, elapsed times, and outcomes. It excludes URL queries, browser responses, extension tokens, and form contents.
+Checkpoint 4 is documented for future implementation. Checkpoints 5–8 are pending research. The activity log records Playwright calls, destinations, checked markers, elapsed times, and outcomes. It excludes URL queries, browser responses, extension tokens, and form contents.
 
 Run the offline step 1 and Playwright adapter tests with `python -m unittest discover -s tests -v`.
