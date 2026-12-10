@@ -1,5 +1,5 @@
 import logging
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Protocol
 from urllib.parse import parse_qs, urlsplit
 
@@ -30,6 +30,11 @@ class SisterBrowser(Protocol):
 class SisterState(Enum):
     READY = "ready"
     MANUAL_ACTION = "manual_action"
+
+
+class SisterCheckpoint(StrEnum):
+    PRIVACY = "sister_privacy"
+    SERVICE_SELECTION = "sister_service_selection"
 
 
 class SisterCheckError(RuntimeError):
@@ -89,24 +94,30 @@ async def open_sister_session(browser: SisterBrowser) -> None:
         raise SisterCheckError("Sister did not open the expected page after Conferma.")
 
 
-async def reach_visure(browser: SisterBrowser) -> SisterState:
+async def identify_job_checkpoint(browser: SisterBrowser) -> SisterCheckpoint | None:
     destination = await browser.current_url()
-    if not (_matches_page(destination, PRIVACY_URL) or _matches_page(destination, VISURE_URL)):
+    checkpoint = None
+    if _matches_page(destination, PRIVACY_URL):
+        checkpoint = SisterCheckpoint.PRIVACY
+    elif _matches_page(destination, VISURE_URL):
+        checkpoint = SisterCheckpoint.SERVICE_SELECTION
+    logger.info(
+        "phase=job_route check=sister_checkpoint destination=%s checkpoint=%s",
+        _log_destination(destination), checkpoint,
+    )
+    return checkpoint
+
+
+async def open_visure_service(browser: SisterBrowser) -> SisterState:
+    logger.info("step=4 phase=visure action=navigate target=%s", _log_destination(VISURE_URL))
+    try:
+        destination = await browser.navigate(VISURE_URL)
+    except ConnectionError as error:
         logger.warning(
-            "step=4 phase=visure check=job_start_page matched=false destination=%s",
-            _log_destination(destination),
+            "step=4.1 phase=visure_access outcome=manual_action_required error_type=%s",
+            type(error).__name__,
         )
-        raise SisterCheckError("Sister left the verified page. Click Verify Log In to check it again.")
-    if not _matches_page(destination, VISURE_URL):
-        logger.info("step=4 phase=visure action=navigate target=%s", _log_destination(VISURE_URL))
-        try:
-            destination = await browser.navigate(VISURE_URL)
-        except ConnectionError as error:
-            logger.warning(
-                "step=4.1 phase=visure_access outcome=manual_action_required error_type=%s",
-                type(error).__name__,
-            )
-            return SisterState.MANUAL_ACTION
+        return SisterState.MANUAL_ACTION
 
     ready = _matches_page(destination, VISURE_URL)
     logger.info(

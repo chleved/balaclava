@@ -14,6 +14,7 @@ from .geoweb import (
     check_login,
     confirm_geoweb_session,
 )
+from .job_workflow import JobRouteError
 from .playwright_mcp import PlaywrightBrowser, PlaywrightConnectionError, connect_browser
 from .salerno_job import prepare_salerno_job
 from .sister import SisterCheckError, SisterState, open_sister_session
@@ -120,7 +121,9 @@ class BrowserWorker(QThread):
                                 save_browser_failure(self.project_root, trace, reason)
                                 message = (
                                     str(error)
-                                    if isinstance(error, (GeowebCheckError, SisterCheckError, PlaywrightConnectionError))
+                                    if isinstance(error, (
+                                        GeowebCheckError, JobRouteError, SisterCheckError, PlaywrightConnectionError
+                                    ))
                                     else "Browser check stopped. Inspect the current Chrome page."
                                 )
                             self.completed.emit(message, job_ready)

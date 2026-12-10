@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import AsyncMock, call
 
+from visure.job_workflow import JobRouteError
 from visure.salerno_job import prepare_salerno_job
 from visure.sister import (
     OPEN_SISTER_URL,
@@ -12,7 +13,6 @@ from visure.sister import (
     SisterState,
     apply_provincial_office,
     open_sister_session,
-    reach_visure,
 )
 
 
@@ -91,11 +91,22 @@ class SisterTests(unittest.IsolatedAsyncioTestCase):
                 await open_sister_session(browser)
                 self.assertEqual(browser.mock_calls, [call.navigate(OPEN_SISTER_URL)])
 
-    async def test_already_on_visure_uses_the_current_page(self) -> None:
+    async def test_salerno_setup_skips_navigation_when_already_on_service_selection(self) -> None:
         browser = AsyncMock()
-        browser.current_url.return_value = VISURE_URL
-        self.assertIs(await reach_visure(browser), SisterState.READY)
-        self.assertEqual(browser.mock_calls, [call.current_url()])
+        browser.current_url.side_effect = [VISURE_URL, VISURE_URL, REQUEST_DATA_URL]
+        browser.select_labeled_option.return_value = True
+        browser.click_control_if_visible.return_value = True
+        self.assertIs(await prepare_salerno_job(browser), SisterState.READY)
+        browser.navigate.assert_not_awaited()
+
+    async def test_salerno_setup_leaves_unidentified_pages_untouched(self) -> None:
+        for destination in (SISTER_SERVICES_URL, REQUEST_DATA_URL):
+            with self.subTest(destination=destination):
+                browser = AsyncMock()
+                browser.current_url.return_value = destination
+                with self.assertRaises(JobRouteError):
+                    await prepare_salerno_job(browser)
+                self.assertEqual(browser.mock_calls, [call.current_url()])
 
     async def test_wrong_privacy_destination_stops_the_workflow(self) -> None:
         browser = AsyncMock()
