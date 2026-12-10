@@ -7,7 +7,9 @@ from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 
 from .geoweb import HOME_URL, SERVICES_URL
-from .sister import OPEN_SISTER_URL, PRIVACY_URL, REQUEST_DATA_URL, SISTER_SERVICES_URL, VISURE_URL
+from .sister import (
+    OPEN_SISTER_URL, PRIVACY_URL, REQUEST_DATA_URL, SALERNO_RETURN_URL, SISTER_SERVICES_URL, VISURE_URL,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +17,7 @@ _KNOWN_PAGES = {
     (page.hostname, page.path.casefold())
     for url in (
         HOME_URL, SERVICES_URL, OPEN_SISTER_URL, PRIVACY_URL, REQUEST_DATA_URL, SISTER_SERVICES_URL,
-        VISURE_URL, "https://www.geoweb.it/PortaleGeoweb/oops/oopsPage.aspx",
+        VISURE_URL, SALERNO_RETURN_URL, "https://www.geoweb.it/PortaleGeoweb/oops/oopsPage.aspx",
         "https://www.geoweb.it/PortaleGeoweb/public/index.aspx",
     )
     if (page := urlsplit(url)).hostname

@@ -9,7 +9,9 @@ from unittest.mock import patch
 from visure.browser_worker import BrowserAction, BrowserWorker
 from visure.geoweb import HOME_URL, LOGIN_BUTTON, LOGIN_DIALOG, SERVICES_URL
 from visure.playwright_mcp import PlaywrightConnectionError
-from visure.sister import OPEN_SISTER_URL, PRIVACY_URL, REQUEST_DATA_URL, SISTER_SERVICES_URL, VISURE_URL
+from visure.sister import (
+    OPEN_SISTER_URL, PRIVACY_URL, REQUEST_DATA_URL, SALERNO_RETURN_URL, SISTER_SERVICES_URL, VISURE_URL,
+)
 
 
 class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
@@ -124,13 +126,13 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(manual[1])
         self.assertIn("Login verified", ready[0])
         self.assertTrue(ready[1])
-        self.assertIn("Salerno job prepared", prepared[0])
+        self.assertIn("Salerno property links page is ready", prepared[0])
         self.assertFalse(prepared[1])
         self.assertIn("Verify Log In before starting a job", duplicate[0])
         self.assertEqual(calls, [
             SERVICES_URL, OPEN_SISTER_URL, "Conferma", VISURE_URL,
             SERVICES_URL, OPEN_SISTER_URL, "Conferma", VISURE_URL,
-            ("Ufficio provinciale di:", "SALERNO"), "Applica",
+            ("Ufficio provinciale di:", "SALERNO"), "Applica", SALERNO_RETURN_URL,
         ])
 
     async def test_browser_failure_leaves_the_tab_and_connection_untouched(self) -> None:

@@ -10,10 +10,13 @@ SISTER_SERVICES_URL = "https://sister3.agenziaentrate.gov.it/Servizi/"
 PRIVACY_URL = "https://sister3.agenziaentrate.gov.it/Servizi/InformativaPrivacy.do"
 VISURE_URL = "https://sister3.agenziaentrate.gov.it/Visure/SceltaServizio.do?tipo=/T/TM/VCVC_"
 REQUEST_DATA_URL = "https://sister3.agenziaentrate.gov.it/Visure/DataRichiesta.do"
+SALERNO_RETURN_URL = "https://sister3.agenziaentrate.gov.it/Visure/SceltaLink.do?lista=IMM&codUfficio=FE"
 PROVINCE_LABEL = "Ufficio provinciale di:"
 _KNOWN_ROUTES = {
     urlsplit(url).path.casefold().rstrip("/")
-    for url in (OPEN_SISTER_URL, SISTER_SERVICES_URL, PRIVACY_URL, VISURE_URL, REQUEST_DATA_URL)
+    for url in (
+        OPEN_SISTER_URL, SISTER_SERVICES_URL, PRIVACY_URL, VISURE_URL, REQUEST_DATA_URL, SALERNO_RETURN_URL,
+    )
 }
 
 
@@ -35,6 +38,7 @@ class SisterState(Enum):
 class SisterCheckpoint(StrEnum):
     PRIVACY = "sister_privacy"
     SERVICE_SELECTION = "sister_service_selection"
+    SALERNO_RETURN = "sister_salerno_return"
 
 
 class SisterCheckError(RuntimeError):
@@ -101,6 +105,8 @@ async def identify_job_checkpoint(browser: SisterBrowser) -> SisterCheckpoint | 
         checkpoint = SisterCheckpoint.PRIVACY
     elif _matches_page(destination, VISURE_URL):
         checkpoint = SisterCheckpoint.SERVICE_SELECTION
+    elif _matches_page(destination, SALERNO_RETURN_URL):
+        checkpoint = SisterCheckpoint.SALERNO_RETURN
     logger.info(
         "phase=job_route check=sister_checkpoint destination=%s checkpoint=%s",
         _log_destination(destination), checkpoint,
@@ -162,3 +168,17 @@ async def apply_provincial_office(browser: SisterBrowser, province: str) -> None
     )
     if not at_request:
         raise SisterCheckError("Applica did not open the expected Sister request page.")
+
+
+async def open_salerno_return_page(browser: SisterBrowser) -> None:
+    logger.info(
+        "step=6 phase=salerno_return action=navigate target=%s", _log_destination(SALERNO_RETURN_URL)
+    )
+    destination = await browser.navigate(SALERNO_RETURN_URL)
+    matched = _matches_page(destination, SALERNO_RETURN_URL)
+    logger.info(
+        "step=6 phase=salerno_return check=destination matched=%s destination=%s",
+        matched, _log_destination(destination),
+    )
+    if not matched:
+        raise SisterCheckError("Sister did not open the expected property links page.")

@@ -112,7 +112,7 @@ class BrowserWorker(QThread):
                                         save_browser_failure(self.project_root, trace, "ManualSisterAction")
                                         message = _MANUAL_VISURE
                                     else:
-                                        message = "Salerno job prepared. Entry collection is pending."
+                                        message = "Salerno property links page is ready. Entry collection is pending."
                                 else:
                                     message = "Verify Log In before starting a job."
                             except Exception as error:

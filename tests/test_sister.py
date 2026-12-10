@@ -7,6 +7,7 @@ from visure.sister import (
     OPEN_SISTER_URL,
     PRIVACY_URL,
     REQUEST_DATA_URL,
+    SALERNO_RETURN_URL,
     SISTER_SERVICES_URL,
     VISURE_URL,
     SisterCheckError,
@@ -20,7 +21,7 @@ class SisterTests(unittest.IsolatedAsyncioTestCase):
     async def test_phase_five_applies_salerno_and_verifies_request_page(self) -> None:
         browser = AsyncMock()
         browser.current_url.side_effect = [PRIVACY_URL, VISURE_URL, REQUEST_DATA_URL]
-        browser.navigate.return_value = VISURE_URL
+        browser.navigate.side_effect = [VISURE_URL, SALERNO_RETURN_URL]
         browser.select_labeled_option.return_value = True
         browser.click_control_if_visible.return_value = True
         self.assertIs(await prepare_salerno_job(browser), SisterState.READY)
@@ -28,6 +29,7 @@ class SisterTests(unittest.IsolatedAsyncioTestCase):
             call.current_url(), call.navigate(VISURE_URL), call.current_url(),
             call.select_labeled_option("Ufficio provinciale di:", "SALERNO"),
             call.click_control_if_visible("Applica"), call.current_url(),
+            call.navigate(SALERNO_RETURN_URL),
         ])
 
     async def test_phase_five_does_not_apply_when_office_cannot_be_verified(self) -> None:
@@ -96,8 +98,36 @@ class SisterTests(unittest.IsolatedAsyncioTestCase):
         browser.current_url.side_effect = [VISURE_URL, VISURE_URL, REQUEST_DATA_URL]
         browser.select_labeled_option.return_value = True
         browser.click_control_if_visible.return_value = True
+        browser.navigate.return_value = SALERNO_RETURN_URL
         self.assertIs(await prepare_salerno_job(browser), SisterState.READY)
-        browser.navigate.assert_not_awaited()
+        browser.navigate.assert_awaited_once_with(SALERNO_RETURN_URL)
+
+    async def test_same_job_reuses_return_page_without_reselecting_province(self) -> None:
+        browser = AsyncMock()
+        browser.current_url.return_value = SALERNO_RETURN_URL
+        self.assertIs(await prepare_salerno_job(browser), SisterState.READY)
+        self.assertEqual(browser.mock_calls, [call.current_url()])
+
+    async def test_return_page_must_match_the_list_and_office(self) -> None:
+        for destination in (
+            SALERNO_RETURN_URL.replace("codUfficio=FE", "codUfficio=SA"),
+            SALERNO_RETURN_URL.replace("lista=IMM", "lista=ALTRO"),
+        ):
+            with self.subTest(destination=destination):
+                browser = AsyncMock()
+                browser.current_url.return_value = destination
+                with self.assertRaises(JobRouteError):
+                    await prepare_salerno_job(browser)
+                self.assertEqual(browser.mock_calls, [call.current_url()])
+
+                browser = AsyncMock()
+                browser.current_url.side_effect = [VISURE_URL, VISURE_URL, REQUEST_DATA_URL]
+                browser.select_labeled_option.return_value = True
+                browser.click_control_if_visible.return_value = True
+                browser.navigate.return_value = destination
+                with self.assertRaisesRegex(SisterCheckError, "property links page"):
+                    await prepare_salerno_job(browser)
+                browser.navigate.assert_awaited_once_with(SALERNO_RETURN_URL)
 
     async def test_salerno_setup_leaves_unidentified_pages_untouched(self) -> None:
         for destination in (SISTER_SERVICES_URL, REQUEST_DATA_URL):
