@@ -14,10 +14,37 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.types import TextContent
 
+from .browser_diagnostics import BrowserTrace
+
 logger = logging.getLogger(__name__)
 PLAYWRIGHT_PACKAGE = "@playwright/mcp@0.0.87"
 MANAGED_NODE = "node-v24.24.0-win-x64"
 TOKEN_VARIABLE = "PLAYWRIGHT_MCP_EXTENSION_TOKEN"
+_PAGE_URL = re.compile(r"^- Page URL: (\S+)", re.MULTILINE)
+
+_OBSERVE_PAGE = r"""() => {
+    const visible = element =>
+        element.getClientRects().length > 0 && getComputedStyle(element).visibility === 'visible';
+    const controls = [...document.querySelectorAll(
+        'button, input[type=submit], input[type=button], input[type=image], a[href], [role=button]')]
+        .filter(visible)
+        .map(element => (element.getAttribute('aria-label') || element.innerText ||
+            element.value || element.alt || '').trim().toLowerCase());
+    const modal = document.getElementById('Modal-accesso');
+    return {
+        url: location.href,
+        checks: {
+            session_expired: /\bsessione?\s+scaduta\b/i.test(document.body?.innerText ?? ''),
+            login_dialog: !!modal && visible(modal),
+            accedi: controls.includes('accedi'),
+            conferma: controls.includes('conferma'),
+            applica: controls.includes('applica'),
+            visible_dropdowns: [...document.querySelectorAll('select')].filter(visible).length,
+            visible_dialogs: [...document.querySelectorAll(
+                'dialog, [role=dialog], [role=alertdialog]')].filter(visible).length,
+        },
+    };
+}"""
 
 
 class PlaywrightConnectionError(ConnectionError):
@@ -83,43 +110,58 @@ async def connect_browser(project_root: Path) -> AsyncIterator["PlaywrightBrowse
 class PlaywrightBrowser:
     def __init__(self, session: ClientSession) -> None:
         self.session = session
+        self.trace = BrowserTrace()
 
     async def _call(self, tool: str, arguments: dict[str, object]) -> str:
         started = monotonic()
+        self.trace.action_started(tool)
         logger.debug("phase=playwright action=%s status=started", tool)
         try:
             result = await self.session.call_tool(tool, arguments)
         except Exception as error:
+            self.trace.action_outcome = "transport_error"
+            self.trace.reconnect_on_request = True
             logger.warning("phase=playwright action=%s outcome=failed error_type=%s", tool, type(error).__name__)
             raise PlaywrightConnectionError("Playwright disconnected or timed out. Check Chrome and retry.") from error
         logger.info(
             "phase=playwright action=%s outcome=%s elapsed_ms=%d",
             tool, "failed" if result.isError else "ok", (monotonic() - started) * 1000,
         )
+        response = "\n".join(item.text for item in result.content if isinstance(item, TextContent))
+        page = _PAGE_URL.search(response)
+        if page:
+            self.trace.observe_page(page[1])
+        self.trace.action_outcome = "failed" if result.isError else "ok"
         if result.isError:
             raise PlaywrightConnectionError(f"Playwright action {tool} failed. Check Chrome and retry.")
-        return "\n".join(item.text for item in result.content if isinstance(item, TextContent))
+        return response
 
     async def _evaluate(self, function: str) -> object:
         response = await self._call("browser_evaluate", {"function": function})
         _, separator, result = response.partition("### Result\n")
         if not separator:
+            self.trace.action_outcome = "unreadable_result"
             raise PlaywrightConnectionError("Playwright did not return a page check result.")
         try:
             value, _ = json.JSONDecoder().raw_decode(result.lstrip())
         except ValueError as error:
+            self.trace.action_outcome = "unreadable_result"
             raise PlaywrightConnectionError("Playwright returned an unreadable page check result.") from error
         return value
 
     async def navigate(self, url: str) -> str:
+        self.trace.set_navigation_target(url)
         await self._call("browser_navigate", {"url": url})
         return await self.current_url()
 
     async def current_url(self) -> str:
-        result = await self._evaluate("() => ({ url: location.href })")
+        result = await self._evaluate(_OBSERVE_PAGE)
         if not isinstance(result, dict) or not isinstance(result.get("url"), str):
             raise PlaywrightConnectionError("Playwright did not return the current page address.")
-        return result["url"]
+        url = result["url"]
+        checks = result.get("checks")
+        self.trace.observe_page(url, checks if isinstance(checks, dict) else None)
+        return url
 
     async def visible_text(self, pattern: re.Pattern[str]) -> bool:
         expression = json.dumps(pattern.pattern)

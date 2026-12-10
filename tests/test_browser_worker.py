@@ -1,15 +1,23 @@
 import asyncio
+import json
 import unittest
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from visure.browser_worker import BrowserWorker
 from visure.geoweb import HOME_URL, LOGIN_BUTTON, LOGIN_DIALOG, SERVICES_URL
+from visure.playwright_mcp import PlaywrightConnectionError
 from visure.sister import OPEN_SISTER_URL, PRIVACY_URL, REQUEST_DATA_URL, SISTER_SERVICES_URL, VISURE_URL
 
 
 class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
+    def create_worker(self) -> BrowserWorker:
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        return BrowserWorker(Path(folder.name))
+
     async def test_each_request_starts_at_services_on_one_connection(self) -> None:
         calls = []
 
@@ -32,7 +40,7 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
             calls.append("connect")
             yield Browser()
 
-        worker = BrowserWorker(Path("."))
+        worker = self.create_worker()
         results = asyncio.Queue()
         worker.completed.connect(results.put_nowait)
         with patch("visure.browser_worker.connect_browser", open_browser):
@@ -87,7 +95,7 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
         async def open_browser(_):
             yield Browser()
 
-        worker = BrowserWorker(Path("."))
+        worker = self.create_worker()
         results = asyncio.Queue()
         worker.completed.connect(results.put_nowait)
         with patch("visure.browser_worker.connect_browser", open_browser):
@@ -108,3 +116,45 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
             SERVICES_URL, OPEN_SISTER_URL, "Conferma", VISURE_URL,
             ("Ufficio provinciale di:", "SALERNO"), "Applica",
         ])
+
+    async def test_browser_failure_leaves_the_tab_and_connection_untouched(self) -> None:
+        for transport_error in (False, True):
+            with self.subTest(transport_error=transport_error):
+                actions = []
+
+                class Browser:
+                    async def navigate(self, url):
+                        actions.append(("navigate", url))
+                        self.trace.set_navigation_target(url)
+                        self.trace.action_started("browser_navigate")
+                        self.trace.action_outcome = "failed"
+                        self.trace.reconnect_on_request = transport_error
+                        raise PlaywrightConnectionError("The page failed to load")
+
+                @asynccontextmanager
+                async def open_browser(_):
+                    actions.append("connect")
+                    try:
+                        yield Browser()
+                    finally:
+                        actions.append("release_connection")
+
+                worker = self.create_worker()
+                results = asyncio.Queue()
+                worker.completed.connect(results.put_nowait)
+                with patch("visure.browser_worker.connect_browser", open_browser):
+                    task = asyncio.create_task(worker._serve())
+                    try:
+                        status = await asyncio.wait_for(results.get(), 2)
+                        self.assertEqual(status, "The page failed to load")
+                        await asyncio.sleep(0)
+                        self.assertEqual(actions, ["connect", ("navigate", SERVICES_URL)])
+                        report = json.loads(
+                            (worker.project_root / "logs" / "browser-failure.json").read_text(encoding="utf-8")
+                        )
+                        self.assertEqual(report["phase"], "geoweb_step_1")
+                        self.assertEqual(report["last_action"], "browser_navigate")
+                    finally:
+                        task.cancel()
+                        with suppress(asyncio.CancelledError):
+                            await task
