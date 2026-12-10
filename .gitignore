@@ -1,7 +1,4 @@
-/DOC_2087081355.pdf
-/DOC_2087082178.pdf
-/DOC_2087082304.pdf
-/DOC_2087082622.pdf
+DOC_*
 /logs/
 /.venv/
 __pycache__/
