@@ -17,13 +17,13 @@ LOGIN_DIALOG = "#Modal-accesso"
 
 
 class Browser(Protocol):
-    def navigate(self, url: str) -> str: ...
+    async def navigate(self, url: str) -> str: ...
 
-    def visible_text(self, pattern: re.Pattern[str]) -> bool: ...
+    async def visible_text(self, pattern: re.Pattern[str]) -> bool: ...
 
-    def visible_selector(self, selector: str) -> bool: ...
+    async def visible_selector(self, selector: str) -> bool: ...
 
-    def click(self, selector: str) -> None: ...
+    async def click(self, selector: str) -> None: ...
 
 
 class LoginState(Enum):
@@ -53,9 +53,9 @@ def _log_destination(url: str) -> str:
     return parts.hostname or "<unknown>"
 
 
-def _navigate(browser: Browser, url: str, phase: str) -> str:
+async def _navigate(browser: Browser, url: str, phase: str) -> str:
     logger.info("step=1 phase=%s action=navigate target=%s", phase, _log_destination(url))
-    result = browser.navigate(url)
+    result = await browser.navigate(url)
     logger.info(
         "step=1 phase=%s check=destination host_and_path=%s redirected=%s",
         phase, _log_destination(result), result != url,
@@ -65,21 +65,21 @@ def _navigate(browser: Browser, url: str, phase: str) -> str:
     return result
 
 
-def check_login(browser: Browser, authenticated_selector: str | None) -> LoginState:
+async def check_login(browser: Browser, authenticated_selector: str | None) -> LoginState:
     """Run step 1 and leave Chrome at the manual login dialog when needed."""
     started = monotonic()
     phase = "services"
     logger.info("step=1 phase=%s status=started", phase)
     try:
-        destination = _navigate(browser, SERVICES_URL, phase)
-        expired = browser.visible_text(EXPIRED_TEXT)
+        destination = await _navigate(browser, SERVICES_URL, phase)
+        expired = await browser.visible_text(EXPIRED_TEXT)
         logger.info("step=1 phase=%s check=session_expired matched=%s", phase, expired)
         if not expired:
             path = urlsplit(destination).path.casefold()
             signed_in = bool(
                 path == SERVICES_PATH
                 and authenticated_selector
-                and browser.visible_selector(authenticated_selector)
+                and await browser.visible_selector(authenticated_selector)
             )
             logger.info(
                 "step=1 phase=%s check=authenticated_page matched=%s marker_configured=%s",
@@ -92,16 +92,16 @@ def check_login(browser: Browser, authenticated_selector: str | None) -> LoginSt
                 return LoginState.SIGNED_IN
 
         phase = "public_home"
-        _navigate(browser, HOME_URL, phase)
-        button_visible = browser.visible_selector(LOGIN_BUTTON)
+        await _navigate(browser, HOME_URL, phase)
+        button_visible = await browser.visible_selector(LOGIN_BUTTON)
         logger.info("step=1 phase=%s check=accedi_visible matched=%s", phase, button_visible)
         if not button_visible:
             raise GeowebCheckError("The Accedi button was missing from the Geoweb page.")
 
         phase = "manual_login"
         logger.info("step=1 phase=%s action=click target=accedi", phase)
-        browser.click(LOGIN_BUTTON)
-        dialog_visible = browser.visible_selector(LOGIN_DIALOG)
+        await browser.click(LOGIN_BUTTON)
+        dialog_visible = await browser.visible_selector(LOGIN_DIALOG)
         logger.info("step=1 phase=%s check=login_dialog_visible matched=%s", phase, dialog_visible)
         if not dialog_visible:
             raise GeowebCheckError("Accedi was clicked, but the login dialog could not be verified.")

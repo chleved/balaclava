@@ -1,0 +1,65 @@
+import re
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import AsyncMock, patch
+
+from mcp.types import CallToolResult, TextContent
+
+from visure.playwright_mcp import (
+    TOKEN_VARIABLE,
+    PlaywrightBrowser,
+    PlaywrightConnectionError,
+    server_parameters,
+)
+
+
+class ParametersTests(unittest.TestCase):
+    def test_token_is_optional_and_stays_out_of_arguments_and_logs(self) -> None:
+        fake_token = "unit-test-token"
+        with TemporaryDirectory() as folder, patch(
+            "visure.playwright_mcp._node_executable", return_value=Path(folder) / "node.exe"
+        ):
+            root = Path(folder)
+            prompt = server_parameters(root)
+            self.assertIn("--extension", prompt.args)
+            self.assertNotIn(TOKEN_VARIABLE, prompt.env)
+            self.assertNotIn("--resume-session", prompt.args)
+
+            (root / ".playwright-token").write_text(f"{fake_token}\n", encoding="utf-8")
+            with self.assertLogs("visure.playwright_mcp") as captured:
+                configured = server_parameters(root)
+            self.assertEqual(configured.env[TOKEN_VARIABLE], fake_token)
+            self.assertIn("--resume-session", configured.args)
+            self.assertNotIn(fake_token, " ".join(configured.args + captured.output))
+
+
+class PlaywrightBrowserTests(unittest.IsolatedAsyncioTestCase):
+    async def test_navigation_and_checks_use_the_browser_page(self) -> None:
+        destination = "https://www.geoweb.it/PortaleGeoweb/oops/oopsPage.aspx"
+        session = AsyncMock()
+        session.call_tool.side_effect = [
+            CallToolResult(content=[]),
+            CallToolResult(content=[TextContent(
+                type="text", text=f'### Result\n{{"url":"{destination}"}}\n### Page'
+            )]),
+            CallToolResult(content=[TextContent(type="text", text="### Result\ntrue\n### Page")]),
+        ]
+        browser = PlaywrightBrowser(session)
+        self.assertEqual(await browser.navigate("https://www.geoweb.it/"), destination)
+        self.assertTrue(await browser.visible_text(re.compile("Sessione scaduta", re.IGNORECASE)))
+        self.assertEqual(
+            [call.args[0] for call in session.call_tool.await_args_list],
+            ["browser_navigate", "browser_evaluate", "browser_evaluate"],
+        )
+
+    async def test_failure_logs_the_action_without_the_tool_response(self) -> None:
+        session = AsyncMock()
+        session.call_tool.return_value = CallToolResult(
+            isError=True, content=[TextContent(type="text", text="secret-in-browser-response")]
+        )
+        with self.assertLogs("visure.playwright_mcp") as captured:
+            with self.assertRaisesRegex(PlaywrightConnectionError, "browser_click"):
+                await PlaywrightBrowser(session).click("#accedi")
+        self.assertIn("action=browser_click outcome=failed", "\n".join(captured.output))
+        self.assertNotIn("secret-in-browser-response", "\n".join(captured.output))

@@ -30,6 +30,7 @@ def main() -> int:
         try:
             exit_code = app.exec()
         finally:
+            window.stop_browser_worker()
             window.stop_model_loader()
     except Exception:
         logger.exception("Desktop application failed")

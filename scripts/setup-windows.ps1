@@ -77,6 +77,46 @@ if (-not (Test-VisurePython $venvPython)) {
     }
 }
 
+$nodeRelease = 'v24.24.0'
+$nodeArchiveName = "node-$nodeRelease-win-x64"
+$managedNodeRoot = Join-Path $env:LOCALAPPDATA 'Programs\Visure'
+$managedNodeDirectory = Join-Path $managedNodeRoot $nodeArchiveName
+$node = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+$nodeDirectories = @($managedNodeDirectory, (Join-Path $env:ProgramFiles 'nodejs'))
+if ($null -ne $node) {
+    $nodeDirectories = @((Split-Path -Parent $node.Source)) + $nodeDirectories
+}
+$nodeDirectory = $nodeDirectories | Where-Object {
+    (Test-Path -LiteralPath (Join-Path $_ 'node.exe') -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $_ 'node_modules\npm\bin\npx-cli.js') -PathType Leaf)
+} | Select-Object -First 1
+if (-not $nodeDirectory) {
+    Write-Host "Installing portable Node.js $nodeRelease for Playwright."
+    $nodeZip = Join-Path ([IO.Path]::GetTempPath()) "visure-node-$([guid]::NewGuid()).zip"
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri "https://nodejs.org/dist/$nodeRelease/$nodeArchiveName.zip" -OutFile $nodeZip
+        if ((Get-FileHash -LiteralPath $nodeZip -Algorithm SHA256).Hash -ne
+            '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc') {
+            throw 'The downloaded Node.js archive did not match the published checksum.'
+        }
+        Expand-Archive -LiteralPath $nodeZip -DestinationPath $managedNodeRoot -Force
+    }
+    finally {
+        if (Test-Path -LiteralPath $nodeZip) {
+            Remove-Item -LiteralPath $nodeZip
+        }
+    }
+    $nodeDirectory = $managedNodeDirectory
+}
+
+$env:PATH = "$nodeDirectory;$env:PATH"
+$nodeExecutable = Join-Path $nodeDirectory 'node.exe'
+$npx = Join-Path $nodeDirectory 'node_modules\npm\bin\npx-cli.js'
+& $nodeExecutable $npx --yes '@playwright/mcp@0.0.87' --version
+if ($LASTEXITCODE -ne 0) {
+    throw 'Installing the Playwright MCP package failed.'
+}
+
 & $venvPython -m pip install --editable $projectDirectory
 if ($LASTEXITCODE -ne 0) {
     throw 'Installing Visure dependencies failed.'

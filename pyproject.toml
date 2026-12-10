@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "visure"
 version = "0.1.0"
 requires-python = "==3.12.10"
-dependencies = ["PySide6>=6", "onnxruntime>=1.20"]
+dependencies = ["PySide6>=6", "onnxruntime>=1.20", "mcp>=1.30,<2"]
 
 [tool.setuptools.packages.find]
 include = ["visure"]

@@ -23,32 +23,32 @@ class FakeBrowser:
     visible: set[str] = field(default_factory=set)
     actions: list[tuple[str, str]] = field(default_factory=list)
 
-    def navigate(self, url: str) -> str:
+    async def navigate(self, url: str) -> str:
         self.actions.append(("navigate", url))
         return self.services_destination if url == SERVICES_URL else PUBLIC_URL
 
-    def visible_text(self, pattern: re.Pattern[str]) -> bool:
+    async def visible_text(self, pattern: re.Pattern[str]) -> bool:
         return bool(pattern.search(self.page_text))
 
-    def visible_selector(self, selector: str) -> bool:
+    async def visible_selector(self, selector: str) -> bool:
         return selector in self.visible
 
-    def click(self, selector: str) -> None:
+    async def click(self, selector: str) -> None:
         self.actions.append(("click", selector))
 
 
-class StepOneTests(unittest.TestCase):
-    def test_signed_in_requires_the_protected_page_and_marker(self) -> None:
+class StepOneTests(unittest.IsolatedAsyncioTestCase):
+    async def test_signed_in_requires_the_protected_page_and_marker(self) -> None:
         browser = FakeBrowser(SERVICES_URL, visible={"#signed-in"})
-        self.assertIs(check_login(browser, "#signed-in"), LoginState.SIGNED_IN)
+        self.assertIs(await check_login(browser, "#signed-in"), LoginState.SIGNED_IN)
         self.assertEqual(browser.actions, [("navigate", SERVICES_URL)])
 
-    def test_expired_session_opens_manual_login_and_sanitizes_log(self) -> None:
+    async def test_expired_session_opens_manual_login_and_sanitizes_log(self) -> None:
         for text in ("SESSIONE SCADUTA", "Session scaduta"):
             with self.subTest(text=text):
                 browser = FakeBrowser(EXPIRED_URL, text, {LOGIN_BUTTON, LOGIN_DIALOG})
                 with self.assertLogs("visure.geoweb") as captured:
-                    self.assertIs(check_login(browser, None), LoginState.MANUAL_LOGIN)
+                    self.assertIs(await check_login(browser, None), LoginState.MANUAL_LOGIN)
                 self.assertEqual(browser.actions, [
                     ("navigate", SERVICES_URL), ("navigate", HOME_URL), ("click", LOGIN_BUTTON),
                 ])
@@ -59,22 +59,31 @@ class StepOneTests(unittest.TestCase):
                 self.assertNotIn("private-test-value", log)
                 self.assertNotIn("?v=3", log)
 
-    def test_direct_public_redirect_enters_manual_login(self) -> None:
+    async def test_direct_public_redirect_enters_manual_login(self) -> None:
         browser = FakeBrowser(PUBLIC_URL, visible={LOGIN_BUTTON, LOGIN_DIALOG})
-        self.assertIs(check_login(browser, "#signed-in"), LoginState.MANUAL_LOGIN)
+        self.assertIs(await check_login(browser, "#signed-in"), LoginState.MANUAL_LOGIN)
 
-    def test_protected_page_without_marker_fails(self) -> None:
+    async def test_rechecking_after_manual_login_restarts_at_the_services_url(self) -> None:
+        browser = FakeBrowser(EXPIRED_URL, "Sessione scaduta", {LOGIN_BUTTON, LOGIN_DIALOG})
+        self.assertIs(await check_login(browser, "#signed-in"), LoginState.MANUAL_LOGIN)
+        browser.services_destination = SERVICES_URL
+        browser.page_text = ""
+        browser.visible = {"#signed-in"}
+        self.assertIs(await check_login(browser, "#signed-in"), LoginState.SIGNED_IN)
+        self.assertEqual(browser.actions[-1], ("navigate", SERVICES_URL))
+
+    async def test_protected_page_without_marker_fails(self) -> None:
         with self.assertRaisesRegex(GeowebCheckError, "Could not verify"):
-            check_login(FakeBrowser(SERVICES_URL), None)
+            await check_login(FakeBrowser(SERVICES_URL), None)
 
-    def test_foreign_redirect_stops_before_click(self) -> None:
+    async def test_foreign_redirect_stops_before_click(self) -> None:
         browser = FakeBrowser("https://geoweb.it.example.org/")
         with self.assertRaisesRegex(GeowebCheckError, "unexpected site"):
-            check_login(browser, None)
+            await check_login(browser, None)
         self.assertEqual(browser.actions, [("navigate", SERVICES_URL)])
 
-    def test_missing_login_controls(self) -> None:
+    async def test_missing_login_controls(self) -> None:
         for selectors, message in ((set(), "Accedi button was missing"), ({LOGIN_BUTTON}, "dialog")):
             with self.subTest(selectors=selectors):
                 with self.assertRaisesRegex(GeowebCheckError, message):
-                    check_login(FakeBrowser(EXPIRED_URL, "Sessione scaduta", selectors), None)
+                    await check_login(FakeBrowser(EXPIRED_URL, "Sessione scaduta", selectors), None)

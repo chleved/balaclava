@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .browser_worker import BrowserWorker
 from .input_file import check_readable_file
 from .ocr_models import OCR_MODELS, ModelLoader
 from .theme import STYLESHEET
@@ -28,6 +29,7 @@ class VisureWindow(QMainWindow):
         self.model_cache = model_cache
         self.model_loader: ModelLoader | None = None
         self.ocr_session: object | None = None
+        self.browser_worker: BrowserWorker | None = None
         self.setWindowTitle("Visure")
         self.resize(760, 550)
         self.setMinimumSize(620, 510)
@@ -92,12 +94,12 @@ class VisureWindow(QMainWindow):
         browser_layout.setSpacing(12)
         browser_layout.addWidget(QLabel("Browser session", objectName="sectionTitle"))
         actions = QHBoxLayout()
-        verify = QPushButton("Verify Log In", objectName="verify")
-        verify.clicked.connect(self.verify_login)
+        self.verify_button = QPushButton("Verify Log In", objectName="verify")
+        self.verify_button.clicked.connect(self.verify_login)
         scrape = QPushButton("Start Scraping", objectName="scrape")
         scrape.clicked.connect(self.start_scraping)
         actions.addStretch()
-        actions.addWidget(verify)
+        actions.addWidget(self.verify_button)
         actions.addWidget(scrape)
         browser_layout.addLayout(actions)
         layout.addWidget(browser_card)
@@ -138,13 +140,34 @@ class VisureWindow(QMainWindow):
 
     @Slot()
     def verify_login(self) -> None:
-        logger.warning("Verify Log In requested while Playwright integration is pending")
-        self.statusBar().showMessage("Login verification pending Playwright integration")
+        if not self.verify_button.isEnabled():
+            return
+        logger.info("step=1 action=verify_login_requested")
+        self.verify_button.setEnabled(False)
+        self.statusBar().showMessage("Starting Geoweb login check")
+        if self.browser_worker is None:
+            worker = BrowserWorker(Path.cwd())
+            worker.status.connect(self.show_browser_status)
+            worker.completed.connect(self.finish_login_check)
+            self.browser_worker = worker
+            worker.start()
+        else:
+            self.browser_worker.request_check()
+
+    @Slot(str)
+    def show_browser_status(self, message: str) -> None:
+        self.statusBar().showMessage(message)
+        self.statusBar().setToolTip(message)
+
+    @Slot(str)
+    def finish_login_check(self, message: str) -> None:
+        self.show_browser_status(message)
+        self.verify_button.setEnabled(True)
 
     @Slot()
     def start_scraping(self) -> None:
-        logger.warning("Start Scraping requested while Playwright integration is pending")
-        self.statusBar().showMessage("Scraping pending Playwright integration and steps 5–8")
+        logger.warning("phase=scraping action=start_requested outcome=checkpoints_pending")
+        self.show_browser_status("Scraping pending steps 2–8")
 
     @Slot(str)
     def show_model_status(self, status: str) -> None:
@@ -193,3 +216,7 @@ class VisureWindow(QMainWindow):
         if self.model_loader is not None:
             self.model_loader.requestInterruption()
             self.model_loader.wait()
+
+    def stop_browser_worker(self) -> None:
+        if self.browser_worker is not None:
+            self.browser_worker.stop()

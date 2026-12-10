@@ -4,7 +4,7 @@ Visure is a PySide6 desktop scaffold for the Geoweb and Sister workflow. It acce
 
 ## Set up and run on Windows
 
-From the project directory, run the setup script once, then start the app. Setup installs Python 3.12.10 and the Microsoft Visual C++ runtime when needed and installs the app dependencies in `.venv`. Windows may prompt for permission to install the Visual C++ runtime.
+From the project directory, run the setup script once, then start the app. Setup installs Python 3.12.10, the Microsoft Visual C++ runtime, and Node.js when needed. It prepares Playwright MCP and installs the Python dependencies in `.venv`. Windows may prompt for permission to install the Visual C++ runtime.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1
@@ -26,15 +26,17 @@ Both PARSeq files use the official `parseq-bb5792a6.pt` weights, with one refine
 
 ## Browser checkpoints
 
-Visure's desktop connection to Playwright is pending. The intended setup uses Chrome with Playwright's browser extension and starts the MCP server with `--extension`. The app should use the existing Chrome session when Chrome is open. An optional `.playwright-token` file contains the raw extension token. Without the file, Chrome prompts for connection approval.
+Install Chrome and the [Playwright extension](https://github.com/microsoft/playwright/blob/main/packages/extension/README.md#install-the-extension) in the profile you use for Geoweb. Visure starts Playwright MCP with `--extension` and uses the existing Chrome session when Chrome is open. An optional gitignored `.playwright-token` file at the project root contains only the raw extension token. With an absent or empty file, Chrome prompts for connection approval.
 
-1. Open `https://www.geoweb.it/PortaleGeoweb/Private/serviziPage.aspx?v=3`. Check for the authenticated page using `<AUTHENTICATED_PAGE_SELECTOR>`. The live signed-out page redirects to `/PortaleGeoweb/oops/oopsPage.aspx` and displays “SESSIONE SCADUTA”.
+**Verify Log In** starts at the Geoweb services URL every time. The button is disabled while the check runs. If the session has expired, complete the manual login in Chrome, then click **Verify Log In** again. The same Playwright connection is reused while Visure remains open. **Start Scraping** reports that the subsequent checkpoints are pending.
+
+1. Open `https://www.geoweb.it/PortaleGeoweb/Private/serviziPage.aspx?v=3`. The authenticated page marker is pending live verification. Set `VISURE_GEOWEB_AUTHENTICATED_SELECTOR` if you already know the CSS selector. The live signed-out page redirects to `/PortaleGeoweb/oops/oopsPage.aspx` and displays “SESSIONE SCADUTA”.
    1. If the session has expired, open `https://www.geoweb.it/`. The usual redirect is to `https://www.geoweb.it/PortaleGeoweb/public/index.aspx`. Use the landing page regardless of whether that redirect occurs.
    2. Click the visible “Accedi” button (`#accedi`). Geoweb opens `#Modal-accesso` in the same tab for manual login.
 2. Confirm that the current hostname is `geoweb.it` or a subdomain of it, and verify the authenticated page.
 3. Open `https://www.geoweb.it/PortaleGeoweb/Private/apriServizio.aspx?idServizio=1`. On success, expect `https://sister3.agenziaentrate.gov.it/Servizi/` with “Conferma” visible. If the destination or control is unexpected, report the failure for the user to resolve. Automated recovery for login failures and unexpected redirects is deferred.
 4. Click “Conferma” using `<CONFERMA_SELECTOR>`.
 
-Checkpoints 5–8 are pending research. Step 1 logs navigation, destinations, page checks, action outcomes, and errors without recording URL queries or form contents.
+Checkpoints 2–4 are documented for future implementation. Checkpoints 5–8 are pending research. The activity log records each step 1 phase, Playwright call, destination, checked marker, elapsed time, and final outcome. It excludes URL queries, browser responses, extension tokens, and form contents.
 
-Run the offline step 1 tests with `python -m unittest discover -s tests -v`.
+Run the offline step 1 and Playwright adapter tests with `python -m unittest discover -s tests -v`.
