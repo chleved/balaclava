@@ -3,6 +3,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import (
+    QComboBox,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -15,14 +16,18 @@ from PySide6.QtWidgets import (
 )
 
 from .input_file import check_readable_file
+from .ocr_models import OCR_MODELS, ModelLoader
 from .theme import STYLESHEET
 
 logger = logging.getLogger(__name__)
 
 
 class VisureWindow(QMainWindow):
-    def __init__(self, log_path: Path) -> None:
+    def __init__(self, log_path: Path, model_cache: Path) -> None:
         super().__init__()
+        self.model_cache = model_cache
+        self.model_loader: ModelLoader | None = None
+        self.ocr_session: object | None = None
         self.setWindowTitle("Visure")
         self.resize(760, 550)
         self.setMinimumSize(620, 510)
@@ -67,15 +72,25 @@ class VisureWindow(QMainWindow):
         file_layout.addLayout(status_grid)
         layout.addWidget(file_card)
 
+        model_row = QHBoxLayout()
+        model_label = QLabel("&OCR model")
+        self.model_picker = QComboBox()
+        self.model_picker.addItems([model.name for model in OCR_MODELS])
+        model_label.setBuddy(self.model_picker)
+        self.model_picker.currentIndexChanged.connect(self.load_selected_model)
+        model_row.addWidget(model_label)
+        model_row.addWidget(self.model_picker, stretch=1)
+        self.retry_model = QPushButton("Retry")
+        self.retry_model.clicked.connect(self.load_selected_model)
+        self.retry_model.hide()
+        model_row.addWidget(self.retry_model)
+        layout.addLayout(model_row)
+
         browser_card = QFrame(objectName="card")
         browser_layout = QVBoxLayout(browser_card)
         browser_layout.setContentsMargins(22, 18, 22, 18)
         browser_layout.setSpacing(12)
         browser_layout.addWidget(QLabel("Browser session", objectName="sectionTitle"))
-        self.browser_status = QLabel("Playwright integration pending.", objectName="browserStatus")
-        self.browser_status.setWordWrap(True)
-        browser_layout.addWidget(self.browser_status)
-
         actions = QHBoxLayout()
         verify = QPushButton("Verify Log In", objectName="verify")
         verify.clicked.connect(self.verify_login)
@@ -91,8 +106,14 @@ class VisureWindow(QMainWindow):
         activity_log = QLabel("Activity log · logs/visure.log", objectName="muted")
         activity_log.setToolTip(str(log_path))
         layout.addWidget(activity_log)
+
+        self.model_status = QLabel()
+        status_bar = self.statusBar()
+        status_bar.addPermanentWidget(self.model_status)
+        status_bar.showMessage("Scraping idle")
         self.setStyleSheet(STYLESHEET)
         logger.debug("Desktop window initialized")
+        self.load_selected_model()
 
     @Slot()
     def choose_file(self) -> None:
@@ -118,9 +139,57 @@ class VisureWindow(QMainWindow):
     @Slot()
     def verify_login(self) -> None:
         logger.warning("Verify Log In requested while Playwright integration is pending")
-        self.browser_status.setText("Login verification is pending Playwright integration.")
+        self.statusBar().showMessage("Login verification pending Playwright integration")
 
     @Slot()
     def start_scraping(self) -> None:
         logger.warning("Start Scraping requested while Playwright integration is pending")
-        self.browser_status.setText("Scraping is pending Playwright integration and checkpoints 5–8.")
+        self.statusBar().showMessage("Scraping pending Playwright integration and steps 5–8")
+
+    @Slot(str)
+    def show_model_status(self, status: str) -> None:
+        self.model_status.setText(f"OCR · {status}")
+        self.model_status.setToolTip(self.model_picker.currentText())
+
+    @Slot(object)
+    def model_ready(self, session: object) -> None:
+        self.ocr_session = session
+        self.show_model_status("Ready")
+
+    @Slot(str)
+    def model_failed(self, message: str) -> None:
+        self.show_model_status(message)
+        self.retry_model.show()
+
+    @Slot()
+    def load_selected_model(self) -> None:
+        if self.model_loader is not None:
+            return
+        model = OCR_MODELS[self.model_picker.currentIndex()]
+        logger.info("Selected OCR model %s", model.name)
+        if self.ocr_session is not None:
+            logger.info("Releasing active OCR session before switching models")
+        self.ocr_session = None
+        self.model_picker.setEnabled(False)
+        self.retry_model.hide()
+        self.show_model_status("Starting")
+
+        loader = ModelLoader(model, self.model_cache, Path.cwd() / "artifacts")
+        self.model_loader = loader
+        loader.status.connect(self.show_model_status)
+        loader.loaded.connect(self.model_ready)
+        loader.failed.connect(self.model_failed)
+        loader.finished.connect(self.model_load_finished)
+        loader.start()
+
+    @Slot()
+    def model_load_finished(self) -> None:
+        if self.model_loader is not None:
+            self.model_loader.deleteLater()
+            self.model_loader = None
+        self.model_picker.setEnabled(True)
+
+    def stop_model_loader(self) -> None:
+        if self.model_loader is not None:
+            self.model_loader.requestInterruption()
+            self.model_loader.wait()

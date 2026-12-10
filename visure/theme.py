@@ -30,11 +30,17 @@ QLabel#fileName {
     border-radius: 9px;
     padding: 9px 12px;
 }
-QLabel#browserStatus {
-    color: #4a3a87;
+QStatusBar {
     background: #f1edff;
-    border-radius: 9px;
-    padding: 9px 12px;
+    border-top: 1px solid #dfe5f1;
+    padding: 4px 12px;
+}
+QStatusBar, QStatusBar QLabel {
+    color: #4a3a87;
+    font-size: 13px;
+}
+QStatusBar::item {
+    border: 0;
 }
 QPushButton {
     color: #36437a;

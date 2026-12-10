@@ -2,6 +2,7 @@ import logging
 import sys
 from pathlib import Path
 
+from PySide6.QtCore import QStandardPaths
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from .desktop import VisureWindow
@@ -23,9 +24,13 @@ def main() -> int:
     logger = logging.getLogger(__name__)
     logger.info("Starting Visure")
     try:
-        window = VisureWindow(log_path)
+        app_data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
+        window = VisureWindow(log_path, Path(app_data) / "models")
         window.show()
-        exit_code = app.exec()
+        try:
+            exit_code = app.exec()
+        finally:
+            window.stop_model_loader()
     except Exception:
         logger.exception("Desktop application failed")
         raise

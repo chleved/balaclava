@@ -1,13 +1,28 @@
 # Visure
 
-Visure is a PySide6 desktop scaffold for the Geoweb and Sister workflow. It accepts a file selection and checks whether the file is readable. Accepted formats, validation rules, and entry counting are pending. The browser buttons show the pending integration status. Diagnostics are written to `logs/visure.log` in the working directory.
+Visure is a PySide6 desktop scaffold for the Geoweb and Sister workflow. It accepts a file selection and checks whether the file is readable. Accepted formats, validation rules, and entry counting are pending. The bottom status bar shows scraping progress and OCR availability. Diagnostics are written to `logs/visure.log` in the working directory.
 
-## Run locally
+## Set up and run on Windows
+
+From the project directory, run the setup script once, then start the app. Setup installs Python 3.12.10 and the Microsoft Visual C++ runtime when needed and installs the app dependencies in `.venv`. Windows may prompt for permission to install the Visual C++ runtime.
 
 ```powershell
-python -m pip install -e .
-python -m visure
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1
+.\.venv\Scripts\python.exe -m visure
 ```
+
+## OCR models
+
+Visure loads **SVTRv2** on startup using ONNX Runtime on the CPU. The model picker also offers PARSeq with autoregressive decoding on or off. Each model loads in the background when selected, and missing models download from their configured HTTPS source. Visure verifies the SHA-256 checksum before loading and keeps downloaded files in its local Windows app-data cache.
+
+The SVTRv2 ONNX file comes from the [OAR OCR release](https://github.com/GreatV/oar-ocr/releases/tag/v0.3.0). Both verified PARSeq exports can be placed in the project's `artifacts/` folder for local use. To enable automatic PARSeq downloads on fresh installations, provide HTTPS URLs for those same files in the corresponding environment variables.
+
+| Model | Local file | Download setting |
+|---|---|---|
+| PARSeq (non-autoregressive) | `artifacts/parseq-nar.onnx` | `VISURE_PARSEQ_NAR_URL` |
+| PARSeq (autoregressive) | `artifacts/parseq-ar.onnx` | `VISURE_PARSEQ_AR_URL` |
+
+Both PARSeq files use the official `parseq-bb5792a6.pt` weights, with one refinement pass. The export and parity check are in `scripts/export_parseq.py`; they use upstream commit `1902db043c029a7e03a3818c616c06600af574be` and require PyTorch, timm, PyYAML, ONNX, and ONNX Runtime. The OCR selector loads the models for future use by the scraping workflow.
 
 ## Browser checkpoints
 

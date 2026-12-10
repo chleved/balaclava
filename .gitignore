@@ -1,5 +1,6 @@
 DOC_*
 /.playwright-token
+/artifacts/
 /logs/
 /.venv/
 __pycache__/
