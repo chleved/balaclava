@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from visure.browser_worker import BrowserWorker
 from visure.geoweb import HOME_URL, LOGIN_BUTTON, LOGIN_DIALOG, SERVICES_URL
-from visure.sister import OPEN_SISTER_URL, PRIVACY_URL, SISTER_SERVICES_URL, VISURE_URL
+from visure.sister import OPEN_SISTER_URL, PRIVACY_URL, REQUEST_DATA_URL, SISTER_SERVICES_URL, VISURE_URL
 
 
 class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
@@ -65,7 +65,9 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
                 return url
 
             async def current_url(self):
-                return PRIVACY_URL if calls[-1] == "Conferma" else SERVICES_URL
+                return {
+                    "Conferma": PRIVACY_URL, VISURE_URL: VISURE_URL, "Applica": REQUEST_DATA_URL
+                }.get(calls[-1], SERVICES_URL)
 
             async def visible_text(self, pattern):
                 return False
@@ -75,6 +77,10 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
 
             async def click_control_if_visible(self, label):
                 calls.append(label)
+                return True
+
+            async def select_labeled_option(self, label, option):
+                calls.append((label, option))
                 return True
 
         @asynccontextmanager
@@ -96,8 +102,9 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
                     await task
 
         self.assertIn("then click Verify Log In", manual)
-        self.assertIn("Visure service is ready", ready)
+        self.assertIn("Sister request page is ready", ready)
         self.assertEqual(calls, [
             SERVICES_URL, OPEN_SISTER_URL, "Conferma", VISURE_URL,
             SERVICES_URL, OPEN_SISTER_URL, "Conferma", VISURE_URL,
+            ("Ufficio provinciale di:", "SALERNO"), "Applica",
         ])

@@ -13,7 +13,7 @@ from .geoweb import (
     confirm_geoweb_session,
 )
 from .playwright_mcp import PlaywrightConnectionError, connect_browser
-from .sister import SisterCheckError, SisterState, reach_visure
+from .sister import SisterCheckError, SisterState, apply_provincial_office, reach_visure
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +73,9 @@ class BrowserWorker(QThread):
                                 if state is LoginState.SIGNED_IN:
                                     self.status.emit("Opening the Sister Visure service")
                                     sister_state = await reach_visure(browser)
+                                if sister_state is SisterState.READY:
+                                    self.status.emit("Selecting the Salerno provincial office in Sister")
+                                    await apply_provincial_office(browser)
                             except (GeowebCheckError, SisterCheckError) as error:
                                 self.completed.emit(str(error))
                                 continue
@@ -84,7 +87,7 @@ class BrowserWorker(QThread):
                             elif sister_state is SisterState.MANUAL_ACTION:
                                 self.completed.emit(_MANUAL_VISURE)
                             else:
-                                self.completed.emit("Sister Visure service is ready")
+                                self.completed.emit("Sister request page is ready")
                 except Exception as error:
                     self.pending.clear()
                     logger.warning("phase=browser_session outcome=failed error_type=%s", type(error).__name__)

@@ -9,9 +9,12 @@ OPEN_SISTER_URL = "https://www.geoweb.it/PortaleGeoweb/Private/apriServizio.aspx
 SISTER_SERVICES_URL = "https://sister3.agenziaentrate.gov.it/Servizi/"
 PRIVACY_URL = "https://sister3.agenziaentrate.gov.it/Servizi/InformativaPrivacy.do"
 VISURE_URL = "https://sister3.agenziaentrate.gov.it/Visure/SceltaServizio.do?tipo=/T/TM/VCVC_"
+REQUEST_DATA_URL = "https://sister3.agenziaentrate.gov.it/Visure/DataRichiesta.do"
+PROVINCE_LABEL = "Ufficio provinciale di:"
+PROVINCE = "SALERNO"
 _KNOWN_ROUTES = {
     urlsplit(url).path.casefold().rstrip("/")
-    for url in (OPEN_SISTER_URL, SISTER_SERVICES_URL, PRIVACY_URL, VISURE_URL)
+    for url in (OPEN_SISTER_URL, SISTER_SERVICES_URL, PRIVACY_URL, VISURE_URL, REQUEST_DATA_URL)
 }
 
 
@@ -21,6 +24,8 @@ class SisterBrowser(Protocol):
     async def current_url(self) -> str: ...
 
     async def click_control_if_visible(self, label: str) -> bool: ...
+
+    async def select_labeled_option(self, label: str, option: str) -> bool: ...
 
 
 class SisterState(Enum):
@@ -107,3 +112,36 @@ async def reach_visure(browser: SisterBrowser) -> SisterState:
 
     logger.warning("step=4.1 phase=visure_access outcome=manual_action_required")
     return SisterState.MANUAL_ACTION
+
+
+async def apply_provincial_office(browser: SisterBrowser) -> None:
+    phase = "provincial_office"
+    destination = await browser.current_url()
+    at_visure = _matches_page(destination, VISURE_URL)
+    logger.info(
+        "step=5 phase=%s check=visure_destination matched=%s destination=%s",
+        phase, at_visure, _log_destination(destination),
+    )
+    if not at_visure:
+        raise SisterCheckError("Sister is not on the Visure service selection page.")
+
+    logger.info("step=5 phase=%s action=select_office office=%s", phase, PROVINCE)
+    selected = await browser.select_labeled_option(PROVINCE_LABEL, PROVINCE)
+    logger.info("step=5 phase=%s check=office_selected matched=%s", phase, selected)
+    if not selected:
+        raise SisterCheckError("Could not verify SALERNO in the provincial office dropdown.")
+
+    logger.info("step=5 phase=%s action=click_applica", phase)
+    clicked = await browser.click_control_if_visible("Applica")
+    logger.info("step=5 phase=%s check=applica_clicked matched=%s", phase, clicked)
+    if not clicked:
+        raise SisterCheckError("Sister's Applica button was missing.")
+
+    destination = await browser.current_url()
+    at_request = _matches_page(destination, REQUEST_DATA_URL)
+    logger.info(
+        "step=5 phase=%s check=request_data_destination matched=%s destination=%s outcome=%s",
+        phase, at_request, _log_destination(destination), "ready" if at_request else "failed",
+    )
+    if not at_request:
+        raise SisterCheckError("Applica did not open the expected Sister request page.")

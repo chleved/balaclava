@@ -35,6 +35,29 @@ class ParametersTests(unittest.TestCase):
 
 
 class PlaywrightBrowserTests(unittest.IsolatedAsyncioTestCase):
+    async def test_select_option_uses_the_value_for_the_matching_label(self) -> None:
+        session = AsyncMock()
+        session.call_tool.side_effect = [
+            CallToolResult(content=[TextContent(
+                type="text", text='### Result\n{"target":"#province","value":"SA"}'
+            )]),
+            CallToolResult(content=[]),
+            CallToolResult(content=[TextContent(type="text", text="### Result\ntrue")]),
+        ]
+        result = await PlaywrightBrowser(session).select_labeled_option("Ufficio provinciale di:", "SALERNO")
+        self.assertTrue(result)
+        self.assertEqual(session.call_tool.await_args_list[1].args, (
+            "browser_select_option", {"target": "#province", "values": ["SA"]},
+        ))
+
+    async def test_select_option_leaves_unidentified_dropdown_untouched(self) -> None:
+        session = AsyncMock()
+        session.call_tool.return_value = CallToolResult(
+            content=[TextContent(type="text", text="### Result\nnull")]
+        )
+        self.assertFalse(await PlaywrightBrowser(session).select_labeled_option("Ufficio provinciale di:", "SALERNO"))
+        self.assertEqual(session.call_tool.await_count, 1)
+
     async def test_optional_click_skips_an_absent_control(self) -> None:
         session = AsyncMock()
         session.call_tool.return_value = CallToolResult(

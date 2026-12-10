@@ -4,15 +4,58 @@ from unittest.mock import AsyncMock, call
 from visure.sister import (
     OPEN_SISTER_URL,
     PRIVACY_URL,
+    REQUEST_DATA_URL,
     SISTER_SERVICES_URL,
     VISURE_URL,
     SisterCheckError,
     SisterState,
+    apply_provincial_office,
     reach_visure,
 )
 
 
 class SisterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_phase_five_applies_salerno_and_verifies_request_page(self) -> None:
+        browser = AsyncMock()
+        browser.current_url.side_effect = [VISURE_URL, REQUEST_DATA_URL]
+        browser.select_labeled_option.return_value = True
+        browser.click_control_if_visible.return_value = True
+        await apply_provincial_office(browser)
+        self.assertEqual(browser.mock_calls, [
+            call.current_url(), call.select_labeled_option("Ufficio provinciale di:", "SALERNO"),
+            call.click_control_if_visible("Applica"), call.current_url(),
+        ])
+
+    async def test_phase_five_does_not_apply_when_office_cannot_be_verified(self) -> None:
+        browser = AsyncMock()
+        browser.current_url.return_value = VISURE_URL
+        browser.select_labeled_option.return_value = False
+        with self.assertRaisesRegex(SisterCheckError, "Could not verify SALERNO"):
+            await apply_provincial_office(browser)
+        browser.click_control_if_visible.assert_not_awaited()
+
+    async def test_phase_five_checks_start_page_button_and_exact_destination_host(self) -> None:
+        cases = (
+            (PRIVACY_URL, True, REQUEST_DATA_URL, "not on the Visure"),
+            (VISURE_URL, False, REQUEST_DATA_URL, "Applica button was missing"),
+            (
+                VISURE_URL, True,
+                "https://sister3.agenziaentrate.gov.it.example.org/Visure/DataRichiesta.do",
+                "expected Sister request page",
+            ),
+        )
+        for start, button, end, message in cases:
+            with self.subTest(message=message):
+                browser = AsyncMock()
+                browser.current_url.side_effect = [start, end]
+                browser.select_labeled_option.return_value = True
+                browser.click_control_if_visible.return_value = button
+                with self.assertRaisesRegex(SisterCheckError, message):
+                    await apply_provincial_office(browser)
+                if start != VISURE_URL:
+                    browser.select_labeled_option.assert_not_awaited()
+                    browser.click_control_if_visible.assert_not_awaited()
+
     async def test_optional_conferma_opens_privacy_before_visure(self) -> None:
         browser = AsyncMock()
         browser.navigate.side_effect = [SISTER_SERVICES_URL, VISURE_URL]

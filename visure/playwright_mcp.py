@@ -84,7 +84,7 @@ class PlaywrightBrowser:
     def __init__(self, session: ClientSession) -> None:
         self.session = session
 
-    async def _call(self, tool: str, arguments: dict[str, str]) -> str:
+    async def _call(self, tool: str, arguments: dict[str, object]) -> str:
         started = monotonic()
         logger.debug("phase=playwright action=%s status=started", tool)
         try:
@@ -148,10 +148,10 @@ class PlaywrightBrowser:
         expected = json.dumps(label.casefold())
         result = await self._evaluate(
             "() => [...document.querySelectorAll('button, input[type=submit], "
-            "input[type=button], a[href], [role=button], [role=link]')].filter(element => "
+            "input[type=button], input[type=image], a[href], [role=button], [role=link]')].filter(element => "
             "element.getClientRects().length > 0 && "
             "getComputedStyle(element).visibility === 'visible' && "
-            "(element.getAttribute('aria-label') || element.innerText || element.value || '')"
+            "(element.getAttribute('aria-label') || element.innerText || element.value || element.alt || '')"
             f".trim().toLowerCase() === {expected}).map(element => "
             "element.getAttribute('role') === 'link' || "
             "(element.tagName === 'A' && element.getAttribute('role') !== 'button') "
@@ -164,6 +164,60 @@ class PlaywrightBrowser:
         name = json.dumps(label)
         await self.click(f"internal:role={result[0]}[name={name}i]")
         return True
+
+    async def select_labeled_option(self, label: str, option: str) -> bool:
+        expected_label = json.dumps(label.rstrip(":").strip().casefold())
+        expected_option = json.dumps(option.casefold())
+        result = await self._evaluate(rf"""() => {{
+            const normalize = text => (text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+            const matchesLabel = select => {{
+                const labels = [...(select.labels ?? [])].map(label => label.textContent);
+                labels.push(select.getAttribute('aria-label'));
+                const labelledBy = (select.getAttribute('aria-labelledby') ?? '').split(/\s+/);
+                labels.push(labelledBy.map(id => document.getElementById(id)?.textContent).join(' '));
+                const cell = select.closest('td, th');
+                if (cell?.parentElement?.tagName === 'TR') {{
+                    const earlier = [...cell.parentElement.cells].slice(0, cell.cellIndex);
+                    labels.push(...earlier.map(cell => cell.innerText));
+                }}
+                return labels.some(label => normalize(label).replace(/\s*:$/, '') === {expected_label});
+            }};
+            const candidates = [...document.querySelectorAll('select')].filter(select =>
+                !select.matches(':disabled') && select.getClientRects().length > 0 &&
+                getComputedStyle(select).visibility === 'visible' && matchesLabel(select)
+            );
+            if (candidates.length !== 1) return null;
+            const select = candidates[0];
+            const options = [...select.options].filter(option =>
+                !option.matches(':disabled') && normalize(option.label) === {expected_option}
+            );
+            if (options.length !== 1) return null;
+
+            const target = [];
+            for (let element = select; element; element = element.parentElement) {{
+                if (element.id && document.querySelectorAll('#' + CSS.escape(element.id)).length === 1) {{
+                    target.unshift('#' + CSS.escape(element.id));
+                    break;
+                }}
+                const tag = element.localName;
+                const siblings = [...(element.parentElement?.children ?? [element])]
+                    .filter(sibling => sibling.localName === tag);
+                target.unshift(tag + ':nth-of-type(' + (siblings.indexOf(element) + 1) + ')');
+            }}
+            return {{ target: target.join(' > '), value: options[0].value }};
+        }}""")
+        if not isinstance(result, dict):
+            return False
+        target, value = result.get("target"), result.get("value")
+        if not isinstance(target, str) or not isinstance(value, str):
+            raise PlaywrightConnectionError("Playwright returned an unreadable dropdown result.")
+        await self._call("browser_select_option", {"target": target, "values": [value]})
+        selected = await self._evaluate(
+            f"() => document.querySelector({json.dumps(target)})?.selectedOptions[0]?.label"
+            r"?.replace(/\s+/g, ' ').trim().toLowerCase() === "
+            f"{expected_option}"
+        )
+        return selected is True
 
     async def click(self, selector: str) -> None:
         await self._call("browser_click", {"target": selector})

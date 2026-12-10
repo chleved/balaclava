@@ -167,7 +167,7 @@ class VisureWindow(QMainWindow):
     @Slot()
     def start_scraping(self) -> None:
         logger.warning("phase=scraping action=start_requested outcome=checkpoints_pending")
-        self.show_browser_status("Scraping pending steps 5–8")
+        self.show_browser_status("Scraping pending steps 6–8")
 
     @Slot(str)
     def show_model_status(self, status: str) -> None:
