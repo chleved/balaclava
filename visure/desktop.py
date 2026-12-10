@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .browser_worker import BrowserWorker
+from .browser_worker import BrowserAction, BrowserWorker
 from .input_file import check_readable_file
 from .ocr_models import OCR_MODELS, ModelLoader
 from .theme import STYLESHEET
@@ -96,11 +96,12 @@ class VisureWindow(QMainWindow):
         actions = QHBoxLayout()
         self.verify_button = QPushButton("Verify Log In", objectName="verify")
         self.verify_button.clicked.connect(self.verify_login)
-        scrape = QPushButton("Start Scraping", objectName="scrape")
-        scrape.clicked.connect(self.start_scraping)
+        self.scrape_button = QPushButton("Start Scraping", objectName="scrape")
+        self.scrape_button.clicked.connect(self.start_scraping)
+        self.scrape_button.setEnabled(False)
         actions.addStretch()
         actions.addWidget(self.verify_button)
-        actions.addWidget(scrape)
+        actions.addWidget(self.scrape_button)
         browser_layout.addLayout(actions)
         layout.addWidget(browser_card)
 
@@ -143,31 +144,39 @@ class VisureWindow(QMainWindow):
         if not self.verify_button.isEnabled():
             return
         logger.info("step=1 action=verify_login_requested")
-        self.verify_button.setEnabled(False)
-        self.statusBar().showMessage("Starting Geoweb login check")
+        self.begin_browser_action("Starting Geoweb login check")
         if self.browser_worker is None:
             worker = BrowserWorker(Path.cwd())
             worker.status.connect(self.show_browser_status)
-            worker.completed.connect(self.finish_login_check)
+            worker.completed.connect(self.finish_browser_action)
             self.browser_worker = worker
             worker.start()
         else:
-            self.browser_worker.request_check()
+            self.browser_worker.request(BrowserAction.VERIFY_LOGIN)
+
+    def begin_browser_action(self, message: str) -> None:
+        self.verify_button.setEnabled(False)
+        self.scrape_button.setEnabled(False)
+        self.show_browser_status(message)
 
     @Slot(str)
     def show_browser_status(self, message: str) -> None:
         self.statusBar().showMessage(message)
         self.statusBar().setToolTip(message)
 
-    @Slot(str)
-    def finish_login_check(self, message: str) -> None:
+    @Slot(str, bool)
+    def finish_browser_action(self, message: str, job_ready: bool) -> None:
         self.show_browser_status(message)
         self.verify_button.setEnabled(True)
+        self.scrape_button.setEnabled(job_ready)
 
     @Slot()
     def start_scraping(self) -> None:
-        logger.warning("phase=scraping action=start_requested outcome=checkpoints_pending")
-        self.show_browser_status("Scraping pending steps 6–8")
+        if not self.scrape_button.isEnabled() or self.browser_worker is None:
+            return
+        logger.info("phase=job_setup action=start_requested job=salerno")
+        self.begin_browser_action("Starting the Salerno job")
+        self.browser_worker.request(BrowserAction.START_JOB)
 
     @Slot(str)
     def show_model_status(self, status: str) -> None:

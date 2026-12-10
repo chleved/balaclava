@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+from enum import Enum
 from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
@@ -14,16 +15,22 @@ from .geoweb import (
     confirm_geoweb_session,
 )
 from .playwright_mcp import PlaywrightBrowser, PlaywrightConnectionError, connect_browser
-from .sister import SisterCheckError, SisterState, apply_provincial_office, reach_visure
+from .salerno_job import prepare_salerno_job
+from .sister import SisterCheckError, SisterState, open_sister_session
 
 logger = logging.getLogger(__name__)
 
 _MANUAL_VISURE = "Resolve the prompt or sign in again in Chrome, then click Verify Log In"
 
 
+class BrowserAction(Enum):
+    VERIFY_LOGIN = "verify_login"
+    START_JOB = "start_job"
+
+
 class BrowserWorker(QThread):
     status = Signal(str)
-    completed = Signal(str)
+    completed = Signal(str, bool)
 
     def __init__(self, project_root: Path) -> None:
         super().__init__()
@@ -31,11 +38,16 @@ class BrowserWorker(QThread):
         self.loop: asyncio.AbstractEventLoop | None = None
         self.pending: asyncio.Event | None = None
         self.task: asyncio.Task | None = None
+        self.action = BrowserAction.VERIFY_LOGIN
 
-    def request_check(self) -> None:
+    def request(self, action: BrowserAction) -> None:
         loop, pending = self.loop, self.pending
         if loop is not None and pending is not None:
-            loop.call_soon_threadsafe(pending.set)
+            loop.call_soon_threadsafe(self._set_pending_action, action, pending)
+
+    def _set_pending_action(self, action: BrowserAction, pending: asyncio.Event) -> None:
+        self.action = action
+        pending.set()
 
     def stop(self) -> None:
         self.requestInterruption()
@@ -47,7 +59,7 @@ class BrowserWorker(QThread):
     def run(self) -> None:
         asyncio.run(self._serve())
 
-    async def _verify_login(self, browser: PlaywrightBrowser, trace: BrowserTrace) -> str:
+    async def _verify_login(self, browser: PlaywrightBrowser, trace: BrowserTrace) -> tuple[str, bool]:
         trace.phase = "geoweb_step_1"
         self.status.emit("Checking the Geoweb session")
         selector = os.environ.get("VISURE_GEOWEB_AUTHENTICATED_SELECTOR", AUTHENTICATED_SELECTOR)
@@ -57,20 +69,12 @@ class BrowserWorker(QThread):
             self.status.emit("Confirming the authenticated Geoweb page")
             state = await confirm_geoweb_session(browser, selector)
         if state is LoginState.MANUAL_LOGIN:
-            return "Sign in to Geoweb in Chrome, then click Verify Log In again"
+            return "Sign in to Geoweb in Chrome, then click Verify Log In again", False
 
-        trace.phase = "sister_steps_3_to_4"
-        self.status.emit("Opening the Sister Visure service")
-        sister_state = await reach_visure(browser)
-        if sister_state is SisterState.MANUAL_ACTION:
-            trace.phase = "sister_step_4_1"
-            save_browser_failure(self.project_root, trace, "ManualSisterAction")
-            return _MANUAL_VISURE
-
-        trace.phase = "sister_step_5"
-        self.status.emit("Selecting the Salerno provincial office in Sister")
-        await apply_provincial_office(browser)
-        return "Sister request page is ready"
+        trace.phase = "sister_step_3"
+        self.status.emit("Opening Sister and checking Conferma")
+        await open_sister_session(browser)
+        return "Login verified. Start Scraping when ready.", True
 
     async def _serve(self) -> None:
         self.pending = asyncio.Event()
@@ -84,6 +88,7 @@ class BrowserWorker(QThread):
                 self.status.emit("Connecting to Chrome. Approve Playwright if prompted.")
                 try:
                     async with connect_browser(self.project_root) as browser:
+                        job_ready = False
                         while True:
                             await self.pending.wait()
                             if trace.reconnect_on_request:
@@ -93,7 +98,22 @@ class BrowserWorker(QThread):
                             trace = BrowserTrace()
                             browser.trace = trace
                             try:
-                                message = await self._verify_login(browser, trace)
+                                if self.action is BrowserAction.VERIFY_LOGIN:
+                                    job_ready = False
+                                    message, job_ready = await self._verify_login(browser, trace)
+                                elif job_ready:
+                                    job_ready = False
+                                    trace.phase = "salerno_job_setup"
+                                    self.status.emit("Preparing the Salerno job in Sister")
+                                    state = await prepare_salerno_job(browser)
+                                    if state is SisterState.MANUAL_ACTION:
+                                        trace.phase = "sister_step_4_1"
+                                        save_browser_failure(self.project_root, trace, "ManualSisterAction")
+                                        message = _MANUAL_VISURE
+                                    else:
+                                        message = "Salerno job prepared. Entry collection is pending."
+                                else:
+                                    message = "Verify Log In before starting a job."
                             except Exception as error:
                                 reason = type(error).__name__
                                 logger.warning("phase=%s outcome=failed error_type=%s", trace.phase, reason)
@@ -103,7 +123,7 @@ class BrowserWorker(QThread):
                                     if isinstance(error, (GeowebCheckError, SisterCheckError, PlaywrightConnectionError))
                                     else "Browser check stopped. Inspect the current Chrome page."
                                 )
-                            self.completed.emit(message)
+                            self.completed.emit(message, job_ready)
                 except Exception as error:
                     self.pending.clear()
                     logger.warning("phase=browser_session outcome=failed error_type=%s", type(error).__name__)
@@ -112,7 +132,7 @@ class BrowserWorker(QThread):
                         str(error) if isinstance(error, PlaywrightConnectionError)
                         else "Could not connect to Playwright in Chrome. Check the extension and retry."
                     )
-                    self.completed.emit(message)
+                    self.completed.emit(message, False)
         except asyncio.CancelledError:
             logger.info("phase=browser_session outcome=closed")
         finally:

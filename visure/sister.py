@@ -11,7 +11,6 @@ PRIVACY_URL = "https://sister3.agenziaentrate.gov.it/Servizi/InformativaPrivacy.
 VISURE_URL = "https://sister3.agenziaentrate.gov.it/Visure/SceltaServizio.do?tipo=/T/TM/VCVC_"
 REQUEST_DATA_URL = "https://sister3.agenziaentrate.gov.it/Visure/DataRichiesta.do"
 PROVINCE_LABEL = "Ufficio provinciale di:"
-PROVINCE = "SALERNO"
 _KNOWN_ROUTES = {
     urlsplit(url).path.casefold().rstrip("/")
     for url in (OPEN_SISTER_URL, SISTER_SERVICES_URL, PRIVACY_URL, VISURE_URL, REQUEST_DATA_URL)
@@ -58,7 +57,7 @@ def _log_destination(url: str) -> str:
     return page.hostname or "<unknown>"
 
 
-async def _open_sister(browser: SisterBrowser) -> str:
+async def open_sister_session(browser: SisterBrowser) -> None:
     logger.info("step=3 phase=open_sister action=navigate target=%s", _log_destination(OPEN_SISTER_URL))
     destination = await browser.navigate(OPEN_SISTER_URL)
     at_services = _matches_page(destination, SISTER_SERVICES_URL)
@@ -70,27 +69,34 @@ async def _open_sister(browser: SisterBrowser) -> str:
     if not expected:
         raise SisterCheckError("Geoweb did not open the expected Sister page.")
     if not at_services:
-        return destination
+        return
 
     logger.info("step=3.1 phase=optional_conferma action=check_control")
     clicked = await browser.click_control_if_visible("Conferma")
     logger.info("step=3.1 phase=optional_conferma outcome=%s", "clicked" if clicked else "skipped")
-    if not clicked:
-        return destination
-
-    destination = await browser.current_url()
+    if clicked:
+        destination = await browser.current_url()
+    else:
+        logger.info("step=3.1 phase=optional_conferma action=navigate_privacy")
+        destination = await browser.navigate(PRIVACY_URL)
     at_privacy = _matches_page(destination, PRIVACY_URL)
+    past_privacy = _matches_page(destination, VISURE_URL)
     logger.info(
         "step=3.1 phase=optional_conferma check=privacy_destination matched=%s destination=%s",
-        at_privacy, _log_destination(destination),
+        at_privacy or past_privacy, _log_destination(destination),
     )
-    if not at_privacy:
-        raise SisterCheckError("Conferma opened an unexpected page in Sister.")
-    return destination
+    if not (at_privacy or past_privacy):
+        raise SisterCheckError("Sister did not open the expected page after Conferma.")
 
 
 async def reach_visure(browser: SisterBrowser) -> SisterState:
-    destination = await _open_sister(browser)
+    destination = await browser.current_url()
+    if not (_matches_page(destination, PRIVACY_URL) or _matches_page(destination, VISURE_URL)):
+        logger.warning(
+            "step=4 phase=visure check=job_start_page matched=false destination=%s",
+            _log_destination(destination),
+        )
+        raise SisterCheckError("Sister left the verified page. Click Verify Log In to check it again.")
     if not _matches_page(destination, VISURE_URL):
         logger.info("step=4 phase=visure action=navigate target=%s", _log_destination(VISURE_URL))
         try:
@@ -114,7 +120,7 @@ async def reach_visure(browser: SisterBrowser) -> SisterState:
     return SisterState.MANUAL_ACTION
 
 
-async def apply_provincial_office(browser: SisterBrowser) -> None:
+async def apply_provincial_office(browser: SisterBrowser, province: str) -> None:
     phase = "provincial_office"
     destination = await browser.current_url()
     at_visure = _matches_page(destination, VISURE_URL)
@@ -125,11 +131,11 @@ async def apply_provincial_office(browser: SisterBrowser) -> None:
     if not at_visure:
         raise SisterCheckError("Sister is not on the Visure service selection page.")
 
-    logger.info("step=5 phase=%s action=select_office office=%s", phase, PROVINCE)
-    selected = await browser.select_labeled_option(PROVINCE_LABEL, PROVINCE)
+    logger.info("step=5 phase=%s action=select_office office=%s", phase, province)
+    selected = await browser.select_labeled_option(PROVINCE_LABEL, province)
     logger.info("step=5 phase=%s check=office_selected matched=%s", phase, selected)
     if not selected:
-        raise SisterCheckError("Could not verify SALERNO in the provincial office dropdown.")
+        raise SisterCheckError(f"Could not verify {province} in the provincial office dropdown.")
 
     logger.info("step=5 phase=%s action=click_applica", phase)
     clicked = await browser.click_control_if_visible("Applica")

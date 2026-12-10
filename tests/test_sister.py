@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import AsyncMock, call
 
+from visure.salerno_job import prepare_salerno_job
 from visure.sister import (
     OPEN_SISTER_URL,
     PRIVACY_URL,
@@ -10,6 +11,7 @@ from visure.sister import (
     SisterCheckError,
     SisterState,
     apply_provincial_office,
+    open_sister_session,
     reach_visure,
 )
 
@@ -17,12 +19,14 @@ from visure.sister import (
 class SisterTests(unittest.IsolatedAsyncioTestCase):
     async def test_phase_five_applies_salerno_and_verifies_request_page(self) -> None:
         browser = AsyncMock()
-        browser.current_url.side_effect = [VISURE_URL, REQUEST_DATA_URL]
+        browser.current_url.side_effect = [PRIVACY_URL, VISURE_URL, REQUEST_DATA_URL]
+        browser.navigate.return_value = VISURE_URL
         browser.select_labeled_option.return_value = True
         browser.click_control_if_visible.return_value = True
-        await apply_provincial_office(browser)
+        self.assertIs(await prepare_salerno_job(browser), SisterState.READY)
         self.assertEqual(browser.mock_calls, [
-            call.current_url(), call.select_labeled_option("Ufficio provinciale di:", "SALERNO"),
+            call.current_url(), call.navigate(VISURE_URL), call.current_url(),
+            call.select_labeled_option("Ufficio provinciale di:", "SALERNO"),
             call.click_control_if_visible("Applica"), call.current_url(),
         ])
 
@@ -31,7 +35,7 @@ class SisterTests(unittest.IsolatedAsyncioTestCase):
         browser.current_url.return_value = VISURE_URL
         browser.select_labeled_option.return_value = False
         with self.assertRaisesRegex(SisterCheckError, "Could not verify SALERNO"):
-            await apply_provincial_office(browser)
+            await apply_provincial_office(browser, "SALERNO")
         browser.click_control_if_visible.assert_not_awaited()
 
     async def test_phase_five_checks_start_page_button_and_exact_destination_host(self) -> None:
@@ -51,54 +55,62 @@ class SisterTests(unittest.IsolatedAsyncioTestCase):
                 browser.select_labeled_option.return_value = True
                 browser.click_control_if_visible.return_value = button
                 with self.assertRaisesRegex(SisterCheckError, message):
-                    await apply_provincial_office(browser)
+                    await apply_provincial_office(browser, "SALERNO")
                 if start != VISURE_URL:
                     browser.select_labeled_option.assert_not_awaited()
                     browser.click_control_if_visible.assert_not_awaited()
 
-    async def test_optional_conferma_opens_privacy_before_visure(self) -> None:
+    async def test_optional_conferma_stops_at_privacy(self) -> None:
         browser = AsyncMock()
-        browser.navigate.side_effect = [SISTER_SERVICES_URL, VISURE_URL]
+        browser.navigate.return_value = SISTER_SERVICES_URL
         browser.click_control_if_visible.return_value = True
         browser.current_url.return_value = PRIVACY_URL
 
-        self.assertIs(await reach_visure(browser), SisterState.READY)
+        await open_sister_session(browser)
         self.assertEqual(browser.mock_calls, [
             call.navigate(OPEN_SISTER_URL), call.click_control_if_visible("Conferma"),
-            call.current_url(), call.navigate(VISURE_URL),
+            call.current_url(),
         ])
 
-    async def test_missing_conferma_goes_directly_to_visure(self) -> None:
+    async def test_missing_conferma_goes_directly_to_privacy(self) -> None:
         browser = AsyncMock()
-        browser.navigate.side_effect = [SISTER_SERVICES_URL, VISURE_URL.replace("/T/TM/VCVC_", "%2FT%2FTM%2FVCVC_")]
+        browser.navigate.side_effect = [SISTER_SERVICES_URL, PRIVACY_URL]
         browser.click_control_if_visible.return_value = False
 
-        self.assertIs(await reach_visure(browser), SisterState.READY)
+        await open_sister_session(browser)
         self.assertEqual(browser.mock_calls, [
             call.navigate(OPEN_SISTER_URL), call.click_control_if_visible("Conferma"),
-            call.navigate(VISURE_URL),
+            call.navigate(PRIVACY_URL),
         ])
+
+    async def test_verification_accepts_a_landing_already_past_conferma(self) -> None:
+        for destination in (PRIVACY_URL, VISURE_URL.replace("/T/TM/VCVC_", "%2FT%2FTM%2FVCVC_")):
+            with self.subTest(destination=destination):
+                browser = AsyncMock()
+                browser.navigate.return_value = destination
+                await open_sister_session(browser)
+                self.assertEqual(browser.mock_calls, [call.navigate(OPEN_SISTER_URL)])
 
     async def test_already_on_visure_uses_the_current_page(self) -> None:
         browser = AsyncMock()
-        browser.navigate.return_value = VISURE_URL
+        browser.current_url.return_value = VISURE_URL
         self.assertIs(await reach_visure(browser), SisterState.READY)
-        self.assertEqual(browser.mock_calls, [call.navigate(OPEN_SISTER_URL)])
+        self.assertEqual(browser.mock_calls, [call.current_url()])
 
     async def test_wrong_privacy_destination_stops_the_workflow(self) -> None:
         browser = AsyncMock()
         browser.navigate.return_value = SISTER_SERVICES_URL
         browser.click_control_if_visible.return_value = True
         browser.current_url.return_value = "https://example.org/"
-        with self.assertRaisesRegex(SisterCheckError, "Conferma opened an unexpected page"):
-            await reach_visure(browser)
+        with self.assertRaisesRegex(SisterCheckError, "expected page after Conferma"):
+            await open_sister_session(browser)
         self.assertEqual(browser.navigate.await_count, 1)
 
     async def test_wrong_sister_host_stops_before_checking_conferma(self) -> None:
         browser = AsyncMock()
         browser.navigate.return_value = "https://sister3.agenziaentrate.gov.it.example.org/Servizi/"
         with self.assertRaisesRegex(SisterCheckError, "expected Sister page"):
-            await reach_visure(browser)
+            await open_sister_session(browser)
         browser.click_control_if_visible.assert_not_awaited()
 
     async def test_visure_prompt_expiry_and_failed_navigation_require_manual_action(self) -> None:
@@ -110,11 +122,12 @@ class SisterTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(destination=destination):
                 browser = AsyncMock()
-                browser.navigate.side_effect = [PRIVACY_URL, destination]
+                browser.current_url.return_value = PRIVACY_URL
+                browser.navigate.side_effect = [destination]
                 with self.assertLogs("visure.sister") as captured:
-                    self.assertIs(await reach_visure(browser), SisterState.MANUAL_ACTION)
+                    self.assertIs(await prepare_salerno_job(browser), SisterState.MANUAL_ACTION)
                 self.assertIn("step=4.1", "\n".join(captured.output))
                 self.assertNotIn("private-test-value", "\n".join(captured.output))
                 self.assertEqual(browser.mock_calls, [
-                    call.navigate(OPEN_SISTER_URL), call.navigate(VISURE_URL),
+                    call.current_url(), call.navigate(VISURE_URL),
                 ])
