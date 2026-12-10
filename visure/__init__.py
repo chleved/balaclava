@@ -1,0 +1,1 @@
+"""Visure desktop application."""

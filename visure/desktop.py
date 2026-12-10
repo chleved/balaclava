@@ -1,0 +1,126 @@
+import logging
+from pathlib import Path
+
+from PySide6.QtCore import Qt, Slot
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .input_file import check_readable_file
+from .theme import STYLESHEET
+
+logger = logging.getLogger(__name__)
+
+
+class VisureWindow(QMainWindow):
+    def __init__(self, log_path: Path) -> None:
+        super().__init__()
+        self.setWindowTitle("Visure")
+        self.resize(760, 550)
+        self.setMinimumSize(620, 510)
+
+        page = QWidget(objectName="page")
+        self.setCentralWidget(page)
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(36, 30, 36, 24)
+        layout.setSpacing(18)
+
+        layout.addWidget(QLabel("Visure", objectName="title"))
+
+        file_card = QFrame(objectName="card")
+        file_layout = QVBoxLayout(file_card)
+        file_layout.setContentsMargins(22, 18, 22, 18)
+        file_layout.setSpacing(12)
+        file_layout.addWidget(QLabel("Input file", objectName="sectionTitle"))
+
+        file_row = QHBoxLayout()
+        self.file_name = QLabel("No file selected", objectName="fileName")
+        self.file_name.setWordWrap(True)
+        self.file_name.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        choose_file = QPushButton("Choose File…")
+        choose_file.clicked.connect(self.choose_file)
+        file_row.addWidget(self.file_name, stretch=1)
+        file_row.addWidget(choose_file)
+        file_layout.addLayout(file_row)
+
+        status_grid = QGridLayout()
+        status_grid.setHorizontalSpacing(24)
+        status_grid.setColumnStretch(0, 1)
+        status_grid.setColumnStretch(1, 1)
+        status_grid.setColumnStretch(2, 1)
+        status_grid.addWidget(QLabel("Accepted format", objectName="muted"), 0, 0)
+        status_grid.addWidget(QLabel("File validation", objectName="muted"), 0, 1)
+        status_grid.addWidget(QLabel("Entries detected", objectName="muted"), 0, 2)
+        status_grid.addWidget(QLabel("To be defined"), 1, 0)
+        self.validation = QLabel("Waiting for a file")
+        self.entries = QLabel("—")
+        status_grid.addWidget(self.validation, 1, 1)
+        status_grid.addWidget(self.entries, 1, 2)
+        file_layout.addLayout(status_grid)
+        layout.addWidget(file_card)
+
+        browser_card = QFrame(objectName="card")
+        browser_layout = QVBoxLayout(browser_card)
+        browser_layout.setContentsMargins(22, 18, 22, 18)
+        browser_layout.setSpacing(12)
+        browser_layout.addWidget(QLabel("Browser session", objectName="sectionTitle"))
+        self.browser_status = QLabel("Playwright integration pending.", objectName="browserStatus")
+        self.browser_status.setWordWrap(True)
+        browser_layout.addWidget(self.browser_status)
+
+        actions = QHBoxLayout()
+        verify = QPushButton("Verify Log In", objectName="verify")
+        verify.clicked.connect(self.verify_login)
+        scrape = QPushButton("Start Scraping", objectName="scrape")
+        scrape.clicked.connect(self.start_scraping)
+        actions.addStretch()
+        actions.addWidget(verify)
+        actions.addWidget(scrape)
+        browser_layout.addLayout(actions)
+        layout.addWidget(browser_card)
+
+        layout.addStretch()
+        activity_log = QLabel("Activity log · logs/visure.log", objectName="muted")
+        activity_log.setToolTip(str(log_path))
+        layout.addWidget(activity_log)
+        self.setStyleSheet(STYLESHEET)
+        logger.debug("Desktop window initialized")
+
+    @Slot()
+    def choose_file(self) -> None:
+        logger.debug("Opening input file picker")
+        filename, _ = QFileDialog.getOpenFileName(self, "Choose an input file")
+        if not filename:
+            logger.debug("Input file picker closed without a selection")
+            return
+
+        self.show_input_file(Path(filename))
+
+    def show_input_file(self, path: Path) -> None:
+        self.file_name.setTextFormat(Qt.TextFormat.PlainText)
+        self.file_name.setText(path.name)
+        self.file_name.setToolTip(str(path))
+        if check_readable_file(path):
+            self.validation.setText("Validation pending")
+            self.entries.setText("Pending")
+        else:
+            self.validation.setText("File unreadable")
+            self.entries.setText("—")
+
+    @Slot()
+    def verify_login(self) -> None:
+        logger.warning("Verify Log In requested while Playwright integration is pending")
+        self.browser_status.setText("Login verification is pending Playwright integration.")
+
+    @Slot()
+    def start_scraping(self) -> None:
+        logger.warning("Start Scraping requested while Playwright integration is pending")
+        self.browser_status.setText("Scraping is pending Playwright integration and checkpoints 5–8.")
