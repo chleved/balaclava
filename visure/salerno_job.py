@@ -1,8 +1,12 @@
+import logging
+from dataclasses import dataclass
 from functools import partial
+from typing import Protocol
 
 from .job_workflow import follow_job_route
 from .sister import (
     SisterBrowser,
+    SisterCheckError,
     SisterCheckpoint,
     SisterState,
     apply_provincial_office,
@@ -10,6 +14,22 @@ from .sister import (
     open_salerno_return_page,
     open_visure_service,
 )
+
+logger = logging.getLogger(__name__)
+
+
+class SalernoBrowser(SisterBrowser, Protocol):
+    async def fill_labeled_input(self, label: str, value: str) -> bool: ...
+
+
+@dataclass(frozen=True)
+class SalernoEntry:
+    comune: str
+    foglio: str
+    particella: str
+
+
+PLACEHOLDER_ENTRY = SalernoEntry(comune="BUCCINO", foglio="3", particella="24")
 
 
 async def prepare_salerno_job(browser: SisterBrowser) -> SisterState:
@@ -37,3 +57,30 @@ async def _prepare_from_service_selection(browser: SisterBrowser) -> SisterState
 
 async def _reuse_return_page() -> SisterState:
     return SisterState.READY
+
+
+async def submit_salerno_entry(browser: SalernoBrowser, entry: SalernoEntry) -> None:
+    checkpoint = await identify_job_checkpoint(browser)
+    if checkpoint is not SisterCheckpoint.SALERNO_RETURN:
+        raise SisterCheckError("Sister is not on the property links page.")
+
+    logger.info("phase=salerno_entry action=select_comune")
+    selected = await browser.select_labeled_option("Comune", entry.comune)
+    logger.info("phase=salerno_entry check=comune_exact_match matched=%s", selected)
+    if not selected:
+        raise SisterCheckError(
+            f"No exact Comune match for {entry.comune!r}. Check the spelling and dropdown in Chrome."
+        )
+
+    for label, value in (("Foglio", entry.foglio), ("Particella", entry.particella)):
+        logger.info("phase=salerno_entry action=fill field=%s", label)
+        filled = await browser.fill_labeled_input(label, value)
+        logger.info("phase=salerno_entry check=field_filled field=%s matched=%s", label, filled)
+        if not filled:
+            raise SisterCheckError(f"Could not verify the {label} field in Sister.")
+
+    logger.info("phase=salerno_entry action=click_visura")
+    clicked = await browser.click_control_if_visible("Visura")
+    logger.info("phase=salerno_entry check=visura_clicked matched=%s", clicked)
+    if not clicked:
+        raise SisterCheckError("Sister's Visura button was missing.")

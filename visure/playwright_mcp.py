@@ -207,36 +207,38 @@ class PlaywrightBrowser:
         await self.click(f"internal:role={result[0]}[name={name}i]")
         return True
 
-    async def select_labeled_option(self, label: str, option: str) -> bool:
-        expected_label = json.dumps(label.rstrip(":").strip().casefold())
-        expected_option = json.dumps(option.casefold())
+    async def _find_labeled_control(
+        self, selector: str, label: str, option: str | None = None
+    ) -> dict[str, object] | None:
+        expected_label = json.dumps(label.rstrip(":").strip().lower())
+        expected_option = json.dumps(option.lower() if option is not None else None)
         result = await self._evaluate(rf"""() => {{
             const normalize = text => (text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
-            const matchesLabel = select => {{
-                const labels = [...(select.labels ?? [])].map(label => label.textContent);
-                labels.push(select.getAttribute('aria-label'));
-                const labelledBy = (select.getAttribute('aria-labelledby') ?? '').split(/\s+/);
+            const matchesLabel = control => {{
+                const labels = [...(control.labels ?? [])].map(label => label.textContent);
+                labels.push(control.getAttribute('aria-label'));
+                const labelledBy = (control.getAttribute('aria-labelledby') ?? '').split(/\s+/);
                 labels.push(labelledBy.map(id => document.getElementById(id)?.textContent).join(' '));
-                const cell = select.closest('td, th');
+                const cell = control.closest('td, th');
+                if (control.tagName === 'INPUT' && cell) labels.push(cell.innerText);
                 if (cell?.parentElement?.tagName === 'TR') {{
                     const earlier = [...cell.parentElement.cells].slice(0, cell.cellIndex);
-                    labels.push(...earlier.map(cell => cell.innerText));
+                    const previous = earlier.reverse().find(cell =>
+                        normalize(cell.innerText) || cell.querySelector('input, select, textarea'));
+                    if (previous && !previous.querySelector('input, select, textarea'))
+                        labels.push(previous.innerText);
                 }}
                 return labels.some(label => normalize(label).replace(/\s*:$/, '') === {expected_label});
             }};
-            const candidates = [...document.querySelectorAll('select')].filter(select =>
-                !select.matches(':disabled') && select.getClientRects().length > 0 &&
-                getComputedStyle(select).visibility === 'visible' && matchesLabel(select)
+            const candidates = [...document.querySelectorAll({json.dumps(selector)})].filter(control =>
+                !control.matches(':disabled') && !control.readOnly && control.getClientRects().length > 0 &&
+                getComputedStyle(control).visibility === 'visible' && matchesLabel(control)
             );
             if (candidates.length !== 1) return null;
-            const select = candidates[0];
-            const options = [...select.options].filter(option =>
-                !option.matches(':disabled') && normalize(option.label) === {expected_option}
-            );
-            if (options.length !== 1) return null;
+            const control = candidates[0];
 
             const target = [];
-            for (let element = select; element; element = element.parentElement) {{
+            for (let element = control; element; element = element.parentElement) {{
                 if (element.id && document.querySelectorAll('#' + CSS.escape(element.id)).length === 1) {{
                     target.unshift('#' + CSS.escape(element.id));
                     break;
@@ -246,20 +248,50 @@ class PlaywrightBrowser:
                     .filter(sibling => sibling.localName === tag);
                 target.unshift(tag + ':nth-of-type(' + (siblings.indexOf(element) + 1) + ')');
             }}
-            return {{ target: target.join(' > '), value: options[0].value }};
+            const result = {{ target: target.join(' > ') }};
+            const expectedOption = {expected_option};
+            if (expectedOption !== null) {{
+                const options = [...control.options].filter(option =>
+                    !option.matches(':disabled') && normalize(option.label) === expectedOption
+                );
+                if (options.length !== 1) return null;
+                result.value = options[0].value;
+            }}
+            return result;
         }}""")
-        if not isinstance(result, dict):
+        if result is None:
+            return None
+        if not isinstance(result, dict) or not isinstance(result.get("target"), str):
+            raise PlaywrightConnectionError("Playwright returned an unreadable form control result.")
+        return result
+
+    async def select_labeled_option(self, label: str, option: str) -> bool:
+        result = await self._find_labeled_control("select", label, option)
+        if result is None:
             return False
-        target, value = result.get("target"), result.get("value")
-        if not isinstance(target, str) or not isinstance(value, str):
+        target, value = result["target"], result.get("value")
+        if not isinstance(value, str):
             raise PlaywrightConnectionError("Playwright returned an unreadable dropdown result.")
         await self._call("browser_select_option", {"target": target, "values": [value]})
         selected = await self._evaluate(
             f"() => document.querySelector({json.dumps(target)})?.selectedOptions[0]?.label"
             r"?.replace(/\s+/g, ' ').trim().toLowerCase() === "
-            f"{expected_option}"
+            f"{json.dumps(option.lower())}"
         )
         return selected is True
+
+    async def fill_labeled_input(self, label: str, value: str) -> bool:
+        result = await self._find_labeled_control(
+            "input:not([type]), input[type=text], input[type=number], input[type=tel]", label
+        )
+        if result is None:
+            return False
+        target = result["target"]
+        await self._call("browser_type", {"target": target, "text": value, "submit": False})
+        filled = await self._evaluate(
+            f"() => document.querySelector({json.dumps(target)})?.value === {json.dumps(value)}"
+        )
+        return filled is True
 
     async def click(self, selector: str) -> None:
         await self._call("browser_click", {"target": selector})

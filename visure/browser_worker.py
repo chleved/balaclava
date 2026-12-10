@@ -16,7 +16,7 @@ from .geoweb import (
 )
 from .job_workflow import JobRouteError
 from .playwright_mcp import PlaywrightBrowser, PlaywrightConnectionError, connect_browser
-from .salerno_job import prepare_salerno_job
+from .salerno_job import PLACEHOLDER_ENTRY, prepare_salerno_job, submit_salerno_entry
 from .sister import SisterCheckError, SisterState, open_sister_session
 
 logger = logging.getLogger(__name__)
@@ -112,7 +112,10 @@ class BrowserWorker(QThread):
                                         save_browser_failure(self.project_root, trace, "ManualSisterAction")
                                         message = _MANUAL_VISURE
                                     else:
-                                        message = "Salerno property links page is ready. Entry collection is pending."
+                                        trace.phase = "salerno_entry"
+                                        self.status.emit("Filling the Sister entry and clicking Visura")
+                                        await submit_salerno_entry(browser, PLACEHOLDER_ENTRY)
+                                        message = "Visura submitted. Review the current page in Chrome."
                                 else:
                                     message = "Verify Log In before starting a job."
                             except Exception as error:

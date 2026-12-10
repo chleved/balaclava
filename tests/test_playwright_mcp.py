@@ -35,6 +35,34 @@ class ParametersTests(unittest.TestCase):
 
 
 class PlaywrightBrowserTests(unittest.IsolatedAsyncioTestCase):
+    async def test_dropdown_requires_full_label_matching_ignoring_case(self) -> None:
+        session = AsyncMock()
+        session.call_tool.side_effect = [
+            CallToolResult(content=[TextContent(
+                type="text", text='### Result\n{"target":"#comune","value":"B242"}'
+            )]),
+            CallToolResult(content=[]),
+            CallToolResult(content=[TextContent(type="text", text="### Result\ntrue")]),
+        ]
+        self.assertTrue(await PlaywrightBrowser(session).select_labeled_option("Comune", "bUcCiNo"))
+        match_script = session.call_tool.await_args_list[0].args[1]["function"]
+        self.assertIn("toLowerCase()", match_script)
+        self.assertIn('const expectedOption = "buccino"', match_script)
+        self.assertIn("normalize(option.label) === expectedOption", match_script)
+
+    async def test_fill_input_types_without_submitting_and_checks_the_value(self) -> None:
+        session = AsyncMock()
+        session.call_tool.side_effect = [
+            CallToolResult(content=[TextContent(type="text", text='### Result\n{"target":"#foglio"}')]),
+            CallToolResult(content=[]),
+            CallToolResult(content=[TextContent(type="text", text="### Result\nfalse")]),
+        ]
+        result = await PlaywrightBrowser(session).fill_labeled_input("Foglio", "03")
+        self.assertFalse(result)
+        self.assertEqual(session.call_tool.await_args_list[1].args, (
+            "browser_type", {"target": "#foglio", "text": "03", "submit": False},
+        ))
+
     async def test_select_option_uses_the_value_for_the_matching_label(self) -> None:
         session = AsyncMock()
         session.call_tool.side_effect = [

@@ -77,7 +77,8 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
 
             async def current_url(self):
                 return {
-                    "Conferma": PRIVACY_URL, VISURE_URL: VISURE_URL, "Applica": REQUEST_DATA_URL
+                    "Conferma": PRIVACY_URL, VISURE_URL: VISURE_URL, "Applica": REQUEST_DATA_URL,
+                    SALERNO_RETURN_URL: SALERNO_RETURN_URL,
                 }.get(calls[-1], SERVICES_URL)
 
             async def visible_text(self, pattern):
@@ -92,6 +93,10 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
 
             async def select_labeled_option(self, label, option):
                 calls.append((label, option))
+                return True
+
+            async def fill_labeled_input(self, label, value):
+                calls.append((label, value))
                 return True
 
         @asynccontextmanager
@@ -126,13 +131,14 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(manual[1])
         self.assertIn("Login verified", ready[0])
         self.assertTrue(ready[1])
-        self.assertIn("Salerno property links page is ready", prepared[0])
+        self.assertIn("Visura submitted", prepared[0])
         self.assertFalse(prepared[1])
         self.assertIn("Verify Log In before starting a job", duplicate[0])
         self.assertEqual(calls, [
             SERVICES_URL, OPEN_SISTER_URL, "Conferma", VISURE_URL,
             SERVICES_URL, OPEN_SISTER_URL, "Conferma", VISURE_URL,
             ("Ufficio provinciale di:", "SALERNO"), "Applica", SALERNO_RETURN_URL,
+            ("Comune", "BUCCINO"), ("Foglio", "3"), ("Particella", "24"), "Visura",
         ])
 
     async def test_browser_failure_leaves_the_tab_and_connection_untouched(self) -> None:
