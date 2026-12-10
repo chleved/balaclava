@@ -35,6 +35,25 @@ class ParametersTests(unittest.TestCase):
 
 
 class PlaywrightBrowserTests(unittest.IsolatedAsyncioTestCase):
+    async def test_optional_click_skips_an_absent_control(self) -> None:
+        session = AsyncMock()
+        session.call_tool.return_value = CallToolResult(
+            content=[TextContent(type="text", text="### Result\n[]")]
+        )
+        self.assertFalse(await PlaywrightBrowser(session).click_control_if_visible("Conferma"))
+        self.assertEqual(session.call_tool.await_count, 1)
+
+    async def test_optional_click_uses_the_matching_accessible_control(self) -> None:
+        session = AsyncMock()
+        session.call_tool.side_effect = [
+            CallToolResult(content=[TextContent(type="text", text='### Result\n["button"]')]),
+            CallToolResult(content=[]),
+        ]
+        self.assertTrue(await PlaywrightBrowser(session).click_control_if_visible("Conferma"))
+        session.call_tool.assert_awaited_with("browser_click", {
+            "target": 'internal:role=button[name="Conferma"i]',
+        })
+
     async def test_navigation_and_checks_use_the_browser_page(self) -> None:
         destination = "https://www.geoweb.it/PortaleGeoweb/oops/oopsPage.aspx"
         session = AsyncMock()

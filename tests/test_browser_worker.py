@@ -5,7 +5,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from visure.browser_worker import BrowserWorker
-from visure.geoweb import HOME_URL, LOGIN_BUTTON, LOGIN_DIALOG, OPEN_SISTER_URL, SERVICES_URL
+from visure.geoweb import HOME_URL, LOGIN_BUTTON, LOGIN_DIALOG, SERVICES_URL
+from visure.sister import OPEN_SISTER_URL, PRIVACY_URL, SISTER_SERVICES_URL, VISURE_URL
 
 
 class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
@@ -51,18 +52,20 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
             "connect", SERVICES_URL, HOME_URL, LOGIN_BUTTON, SERVICES_URL, HOME_URL, LOGIN_BUTTON,
         ])
 
-    async def test_signed_in_flow_stops_at_sister_confirmation(self) -> None:
+    async def test_signed_in_flow_rechecks_from_geoweb_after_a_sister_prompt(self) -> None:
         calls = []
 
         class Browser:
             async def navigate(self, url):
                 calls.append(url)
                 if url == OPEN_SISTER_URL:
-                    return "https://sister3.agenziaentrate.gov.it/Servizi/"
+                    return SISTER_SERVICES_URL
+                if url == VISURE_URL and calls.count(VISURE_URL) == 1:
+                    return SISTER_SERVICES_URL
                 return url
 
             async def current_url(self):
-                return SERVICES_URL
+                return PRIVACY_URL if calls[-1] == "Conferma" else SERVICES_URL
 
             async def visible_text(self, pattern):
                 return False
@@ -70,7 +73,7 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
             async def has_selector(self, selector):
                 return True
 
-            async def visible_control(self, label):
+            async def click_control_if_visible(self, label):
                 calls.append(label)
                 return True
 
@@ -84,11 +87,17 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
         with patch("visure.browser_worker.connect_browser", open_browser):
             task = asyncio.create_task(worker._serve())
             try:
-                status = await asyncio.wait_for(results.get(), 2)
+                manual = await asyncio.wait_for(results.get(), 2)
+                worker.request_check()
+                ready = await asyncio.wait_for(results.get(), 2)
             finally:
                 task.cancel()
                 with suppress(asyncio.CancelledError):
                     await task
 
-        self.assertIn("Conferma is visible", status)
-        self.assertEqual(calls, [SERVICES_URL, OPEN_SISTER_URL, "Conferma"])
+        self.assertIn("then click Verify Log In", manual)
+        self.assertIn("Visure service is ready", ready)
+        self.assertEqual(calls, [
+            SERVICES_URL, OPEN_SISTER_URL, "Conferma", VISURE_URL,
+            SERVICES_URL, OPEN_SISTER_URL, "Conferma", VISURE_URL,
+        ])

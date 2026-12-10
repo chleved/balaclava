@@ -8,12 +8,9 @@ from urllib.parse import urlsplit
 logger = logging.getLogger(__name__)
 
 SERVICES_URL = "https://www.geoweb.it/PortaleGeoweb/Private/serviziPage.aspx?v=3"
-OPEN_SISTER_URL = "https://www.geoweb.it/PortaleGeoweb/Private/apriServizio.aspx?idServizio=1"
 HOME_URL = "https://www.geoweb.it/"
 SERVICES_PATH = urlsplit(SERVICES_URL).path.casefold()
 PUBLIC_PATH = "/portalegeoweb/public/index.aspx"
-SISTER_HOST = "sister3.agenziaentrate.gov.it"
-SISTER_PATH = "/servizi"
 EXPIRED_TEXT = re.compile(r"\bsessione?\s+scaduta\b", re.IGNORECASE)
 AUTHENTICATED_SELECTOR = 'a[href*="apriServizio.aspx?idServizio=1"]'
 LOGIN_BUTTON = "#accedi"
@@ -30,8 +27,6 @@ class Browser(Protocol):
     async def has_selector(self, selector: str) -> bool: ...
 
     async def visible_selector(self, selector: str) -> bool: ...
-
-    async def visible_control(self, label: str) -> bool: ...
 
     async def click(self, selector: str) -> None: ...
 
@@ -56,12 +51,10 @@ def _is_geoweb(url: str) -> bool:
 def _log_destination(url: str) -> str:
     parts = urlsplit(url)
     known_paths = {
-        "/", SERVICES_PATH, PUBLIC_PATH, urlsplit(OPEN_SISTER_URL).path.casefold(),
+        "/", SERVICES_PATH, PUBLIC_PATH,
         "/portalegeoweb/oops/oopspage.aspx",
     }
     if _is_geoweb(url) and parts.path.casefold() in known_paths:
-        return f"{parts.hostname}{parts.path}"
-    if parts.hostname == SISTER_HOST and parts.path.casefold().rstrip("/") == SISTER_PATH:
         return f"{parts.hostname}{parts.path}"
     return parts.hostname or "<unknown>"
 
@@ -155,32 +148,3 @@ async def confirm_geoweb_session(browser: Browser, authenticated_selector: str) 
     if not marker:
         raise GeowebCheckError("The Geoweb services page could not confirm an authenticated session.")
     return LoginState.SIGNED_IN
-
-
-async def open_sister_service(browser: Browser) -> None:
-    phase = "open_sister"
-    logger.info("step=3 phase=%s action=navigate target=%s", phase, _log_destination(OPEN_SISTER_URL))
-    try:
-        destination = await browser.navigate(OPEN_SISTER_URL)
-    except Exception as error:
-        logger.warning("step=3 phase=%s action=navigate outcome=failed error_type=%s", phase, type(error).__name__)
-        raise
-    page = urlsplit(destination)
-    expected = (
-        page.scheme == "https"
-        and page.hostname == SISTER_HOST
-        and page.path.casefold().rstrip("/") == SISTER_PATH
-    )
-    logger.info(
-        "step=3 phase=%s check=sister_destination matched=%s destination=%s",
-        phase, expected, _log_destination(destination),
-    )
-    if not expected:
-        raise GeowebCheckError("Geoweb did not open the expected Sister services page.")
-    confirm_visible = await browser.visible_control("Conferma")
-    logger.info(
-        "step=3 phase=%s check=conferma_visible matched=%s outcome=%s",
-        phase, confirm_visible, "ready" if confirm_visible else "failed",
-    )
-    if not confirm_visible:
-        raise GeowebCheckError("Sister opened, but its Conferma control was missing.")

@@ -20,7 +20,7 @@ MANAGED_NODE = "node-v24.24.0-win-x64"
 TOKEN_VARIABLE = "PLAYWRIGHT_MCP_EXTENSION_TOKEN"
 
 
-class PlaywrightConnectionError(RuntimeError):
+class PlaywrightConnectionError(ConnectionError):
     """A connection or command failure safe to display in the GUI."""
 
 
@@ -144,17 +144,26 @@ class PlaywrightBrowser:
             await asyncio.sleep(0.2)
         return False
 
-    async def visible_control(self, label: str) -> bool:
+    async def click_control_if_visible(self, label: str) -> bool:
         expected = json.dumps(label.casefold())
         result = await self._evaluate(
             "() => [...document.querySelectorAll('button, input[type=submit], "
-            "input[type=button], a, [role=button]')].some(element => "
+            "input[type=button], a[href], [role=button], [role=link]')].filter(element => "
             "element.getClientRects().length > 0 && "
             "getComputedStyle(element).visibility === 'visible' && "
             "(element.getAttribute('aria-label') || element.innerText || element.value || '')"
-            f".trim().toLowerCase() === {expected})"
+            f".trim().toLowerCase() === {expected}).map(element => "
+            "element.getAttribute('role') === 'link' || "
+            "(element.tagName === 'A' && element.getAttribute('role') !== 'button') "
+            "? 'link' : 'button')"
         )
-        return result is True
+        if result == []:
+            return False
+        if result not in (["button"], ["link"]):
+            raise PlaywrightConnectionError(f"Could not identify a unique {label} control in Chrome.")
+        name = json.dumps(label)
+        await self.click(f"internal:role={result[0]}[name={name}i]")
+        return True
 
     async def click(self, selector: str) -> None:
         await self._call("browser_click", {"target": selector})

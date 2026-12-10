@@ -11,11 +11,13 @@ from .geoweb import (
     LoginState,
     check_login,
     confirm_geoweb_session,
-    open_sister_service,
 )
 from .playwright_mcp import PlaywrightConnectionError, connect_browser
+from .sister import SisterCheckError, SisterState, reach_visure
 
 logger = logging.getLogger(__name__)
+
+_MANUAL_VISURE = "Resolve the prompt or sign in again in Chrome, then click Verify Log In"
 
 
 class BrowserWorker(QThread):
@@ -59,6 +61,7 @@ class BrowserWorker(QThread):
                             await self.pending.wait()
                             self.pending.clear()
                             self.status.emit("Checking the Geoweb session")
+                            sister_state = None
                             try:
                                 selector = os.environ.get(
                                     "VISURE_GEOWEB_AUTHENTICATED_SELECTOR", AUTHENTICATED_SELECTOR
@@ -68,9 +71,9 @@ class BrowserWorker(QThread):
                                     self.status.emit("Confirming the authenticated Geoweb page")
                                     state = await confirm_geoweb_session(browser, selector)
                                 if state is LoginState.SIGNED_IN:
-                                    self.status.emit("Opening Sister and checking Conferma")
-                                    await open_sister_service(browser)
-                            except GeowebCheckError as error:
+                                    self.status.emit("Opening the Sister Visure service")
+                                    sister_state = await reach_visure(browser)
+                            except (GeowebCheckError, SisterCheckError) as error:
                                 self.completed.emit(str(error))
                                 continue
                             except PlaywrightConnectionError as error:
@@ -78,8 +81,10 @@ class BrowserWorker(QThread):
                                 break
                             if state is LoginState.MANUAL_LOGIN:
                                 self.completed.emit("Sign in to Geoweb in Chrome, then click Verify Log In again")
+                            elif sister_state is SisterState.MANUAL_ACTION:
+                                self.completed.emit(_MANUAL_VISURE)
                             else:
-                                self.completed.emit("Sister is ready. Conferma is visible.")
+                                self.completed.emit("Sister Visure service is ready")
                 except Exception as error:
                     self.pending.clear()
                     logger.warning("phase=browser_session outcome=failed error_type=%s", type(error).__name__)

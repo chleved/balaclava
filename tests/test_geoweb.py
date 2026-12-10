@@ -6,18 +6,15 @@ from visure.geoweb import (
     HOME_URL,
     LOGIN_BUTTON,
     LOGIN_DIALOG,
-    OPEN_SISTER_URL,
     SERVICES_URL,
     GeowebCheckError,
     LoginState,
     check_login,
     confirm_geoweb_session,
-    open_sister_service,
 )
 
 PUBLIC_URL = "https://www.geoweb.it/PortaleGeoweb/public/index.aspx"
 EXPIRED_URL = "https://www.geoweb.it/PortaleGeoweb/oops/oopsPage.aspx?token=private-test-value"
-SISTER_URL = "https://sister3.agenziaentrate.gov.it/Servizi/"
 
 
 @dataclass
@@ -27,12 +24,9 @@ class FakeBrowser:
     visible: set[str] = field(default_factory=set)
     actions: list[tuple[str, str]] = field(default_factory=list)
     current: str | None = None
-    sister_destination: str = SISTER_URL
 
     async def navigate(self, url: str) -> str:
         self.actions.append(("navigate", url))
-        if url == OPEN_SISTER_URL:
-            return self.sister_destination
         return self.services_destination if url == SERVICES_URL else PUBLIC_URL
 
     async def visible_text(self, pattern: re.Pattern[str]) -> bool:
@@ -46,9 +40,6 @@ class FakeBrowser:
 
     async def visible_selector(self, selector: str) -> bool:
         return selector in self.visible
-
-    async def visible_control(self, label: str) -> bool:
-        return label in self.visible
 
     async def click(self, selector: str) -> None:
         self.actions.append(("click", selector))
@@ -134,16 +125,3 @@ class StepOneTests(unittest.IsolatedAsyncioTestCase):
             ("navigate", SERVICES_URL), ("navigate", SERVICES_URL), ("navigate", HOME_URL),
             ("click", LOGIN_BUTTON),
         ])
-
-    async def test_phase_three_verifies_conferma_without_clicking(self) -> None:
-        browser = FakeBrowser(SERVICES_URL, visible={"Conferma"})
-        await open_sister_service(browser)
-        self.assertEqual(browser.actions, [("navigate", OPEN_SISTER_URL)])
-
-    async def test_phase_three_reports_wrong_destination_and_missing_conferma(self) -> None:
-        for destination, message in (
-            ("https://sister3.agenziaentrate.gov.it.example.org/Servizi/", "expected Sister"),
-            (SISTER_URL, "Conferma control was missing"),
-        ):
-            with self.subTest(destination=destination), self.assertRaisesRegex(GeowebCheckError, message):
-                await open_sister_service(FakeBrowser(SERVICES_URL, sister_destination=destination))
