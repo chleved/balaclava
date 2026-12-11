@@ -77,6 +77,45 @@ class BrowserWorker(QThread):
         await open_sister_session(browser)
         return "Login verified. Start Scraping when ready.", True
 
+    async def _perform_action(
+        self, browser: PlaywrightBrowser, trace: BrowserTrace, job_ready: bool
+    ) -> tuple[str, bool]:
+        if self.action is BrowserAction.VERIFY_LOGIN:
+            return await self._verify_login(browser, trace)
+        if not job_ready:
+            return "Verify Log In before starting a job.", False
+
+        trace.phase = "salerno_job_setup"
+        self.status.emit("Preparing the Salerno job in Sister")
+        state = await prepare_salerno_job(browser)
+        if state is SisterState.MANUAL_ACTION:
+            trace.phase = "sister_step_4_1"
+            if not trace.sister_session_expired():
+                save_browser_failure(self.project_root, trace, "ManualSisterAction")
+            return _MANUAL_VISURE, False
+
+        trace.phase = "salerno_entry"
+        self.status.emit("Filling the Sister entry and clicking Visura")
+        await submit_salerno_entry(browser, PLACEHOLDER_ENTRY)
+        return "Visura submitted. Review the current page in Chrome.", False
+
+    async def _run_action(
+        self, browser: PlaywrightBrowser, trace: BrowserTrace, job_ready: bool
+    ) -> tuple[str, bool]:
+        try:
+            result = await self._perform_action(browser, trace, job_ready)
+        except (SisterCheckError, JobRouteError):
+            if not trace.sister_session_expired():
+                raise
+        else:
+            if not trace.sister_session_expired():
+                return result
+
+        save_browser_failure(self.project_root, trace, "SisterSessionExpired")
+        logger.info("phase=%s check=sister_session_expired action=verify_login_again", trace.phase)
+        self.status.emit("Sister session expired. Running Verify Log In again")
+        return await self._verify_login(browser, trace)
+
     async def _serve(self) -> None:
         self.pending = asyncio.Event()
         self.task = asyncio.current_task()
@@ -99,26 +138,9 @@ class BrowserWorker(QThread):
                             trace = BrowserTrace()
                             browser.trace = trace
                             try:
-                                if self.action is BrowserAction.VERIFY_LOGIN:
-                                    job_ready = False
-                                    message, job_ready = await self._verify_login(browser, trace)
-                                elif job_ready:
-                                    job_ready = False
-                                    trace.phase = "salerno_job_setup"
-                                    self.status.emit("Preparing the Salerno job in Sister")
-                                    state = await prepare_salerno_job(browser)
-                                    if state is SisterState.MANUAL_ACTION:
-                                        trace.phase = "sister_step_4_1"
-                                        save_browser_failure(self.project_root, trace, "ManualSisterAction")
-                                        message = _MANUAL_VISURE
-                                    else:
-                                        trace.phase = "salerno_entry"
-                                        self.status.emit("Filling the Sister entry and clicking Visura")
-                                        await submit_salerno_entry(browser, PLACEHOLDER_ENTRY)
-                                        message = "Visura submitted. Review the current page in Chrome."
-                                else:
-                                    message = "Verify Log In before starting a job."
+                                message, job_ready = await self._run_action(browser, trace, job_ready)
                             except Exception as error:
+                                job_ready = False
                                 reason = type(error).__name__
                                 logger.warning("phase=%s outcome=failed error_type=%s", trace.phase, reason)
                                 save_browser_failure(self.project_root, trace, reason)

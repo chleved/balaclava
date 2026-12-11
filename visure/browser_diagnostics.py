@@ -24,6 +24,7 @@ _KNOWN_PAGES = {
 }
 _BOOLEAN_CHECKS = {"session_expired", "login_dialog", "accedi", "conferma", "applica"}
 _COUNT_CHECKS = {"visible_dropdowns", "visible_dialogs"}
+_SISTER_HOST = urlsplit(SISTER_SERVICES_URL).hostname
 
 
 def _safe_page(url: str) -> str | None:
@@ -69,6 +70,15 @@ class BrowserTrace:
 
     def set_navigation_target(self, url: str) -> None:
         self.navigation_target = _safe_page(url)
+
+    def sister_session_expired(self) -> bool:
+        page = urlsplit(self.last_observed_page or "")
+        return (
+            not self.reconnect_on_request
+            and page.scheme == "https"
+            and page.hostname == _SISTER_HOST
+            and self.page_checks.get("session_expired") is True
+        )
 
 
 def save_browser_failure(root: Path, trace: BrowserTrace, reason: str) -> None:

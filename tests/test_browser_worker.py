@@ -4,13 +4,15 @@ import unittest
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
+from visure.browser_diagnostics import BrowserTrace
 from visure.browser_worker import BrowserAction, BrowserWorker
 from visure.geoweb import HOME_URL, LOGIN_BUTTON, LOGIN_DIALOG, SERVICES_URL
 from visure.playwright_mcp import PlaywrightConnectionError
 from visure.sister import (
     OPEN_SISTER_URL, PRIVACY_URL, REQUEST_DATA_URL, SALERNO_RETURN_URL, SISTER_SERVICES_URL, VISURE_URL,
+    SisterCheckError, SisterState,
 )
 
 
@@ -19,6 +21,47 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         return BrowserWorker(Path(folder.name))
+
+    async def test_sister_expiry_restarts_login_without_replaying_the_job(self) -> None:
+        for raises in (False, True):
+            with self.subTest(raises=raises):
+                worker = self.create_worker()
+                worker.action = BrowserAction.START_JOB
+                trace = BrowserTrace()
+                browser = AsyncMock()
+
+                async def expired(_):
+                    trace.observe_page(SISTER_SERVICES_URL, {"session_expired": True})
+                    if raises:
+                        raise SisterCheckError("The selection page did not open")
+                    return SisterState.MANUAL_ACTION
+
+                with (
+                    patch("visure.browser_worker.prepare_salerno_job", side_effect=expired) as prepare,
+                    patch.object(worker, "_verify_login", return_value=("Login verified", True)) as verify,
+                    patch("visure.browser_worker.submit_salerno_entry") as submit,
+                ):
+                    self.assertEqual(await worker._run_action(browser, trace, True), ("Login verified", True))
+                prepare.assert_awaited_once()
+                verify.assert_awaited_once_with(browser, trace)
+                submit.assert_not_awaited()
+                report = json.loads(
+                    (worker.project_root / "logs" / "browser-failure.json").read_text(encoding="utf-8")
+                )
+                self.assertEqual(report["reason"], "SisterSessionExpired")
+
+    async def test_sister_expiry_restarts_verification_at_most_once(self) -> None:
+        worker = self.create_worker()
+        trace = BrowserTrace()
+
+        async def expired(*_):
+            trace.observe_page(SISTER_SERVICES_URL, {"session_expired": True})
+            raise SisterCheckError("Sister still reports expiry")
+
+        with patch.object(worker, "_verify_login", side_effect=expired) as verify:
+            with self.assertRaisesRegex(SisterCheckError, "still reports expiry"):
+                await worker._run_action(AsyncMock(), trace, False)
+        self.assertEqual(verify.await_count, 2)
 
     async def test_each_request_starts_at_services_on_one_connection(self) -> None:
         calls = []

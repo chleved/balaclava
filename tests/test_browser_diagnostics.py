@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from visure.browser_diagnostics import BrowserTrace, save_browser_failure
+from visure.sister import SISTER_SERVICES_URL
 
 
 class BrowserFailureReportTest(unittest.TestCase):
@@ -34,6 +35,18 @@ class BrowserFailureReportTest(unittest.TestCase):
         trace.action_started("browser_click")
         self.assertEqual(trace.page_checks, {})
         self.assertEqual(trace.last_observed_page, "https://www.geoweb.it/")
+
+    def test_expiry_requires_https_sister_page_and_confirmed_marker(self) -> None:
+        trace = BrowserTrace()
+        for url, checks, expected in (
+            (SISTER_SERVICES_URL, {"session_expired": True}, True),
+            (SISTER_SERVICES_URL, {"session_expired": False, "visible_dialogs": 1}, False),
+            ("https://www.geoweb.it/", {"session_expired": True}, False),
+            ("https://sister3.agenziaentrate.gov.it.example.org/", {"session_expired": True}, False),
+        ):
+            with self.subTest(url=url, checks=checks):
+                trace.observe_page(url, checks)
+                self.assertEqual(trace.sister_session_expired(), expected)
 
     def test_unavailable_reports_do_not_raise(self) -> None:
         with TemporaryDirectory() as folder:
