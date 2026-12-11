@@ -13,7 +13,7 @@ def check_readable_file(path: Path) -> bool:
             logger.warning("Selected input is not a regular file")
             return False
         with path.open("rb"):
-            logger.info("Selected input is readable; format and entry count are pending")
+            logger.info("Selected input file is readable")
     except OSError as error:
         logger.warning(
             "Could not read the selected input (%s, errno=%s)",

@@ -16,8 +16,10 @@ from PySide6.QtWidgets import (
 )
 
 from .browser_worker import BrowserAction, BrowserWorker
+from .classamento_workbook import ClassamentoWorkbook, ClassamentoWorkbookError, read_classamento_workbook
 from .input_file import check_readable_file
 from .ocr_models import OCR_MODELS, ModelLoader
+from .salerno_batch import SalernoBatch
 from .theme import STYLESHEET
 
 logger = logging.getLogger(__name__)
@@ -30,6 +32,8 @@ class VisureWindow(QMainWindow):
         self.model_loader: ModelLoader | None = None
         self.ocr_session: object | None = None
         self.browser_worker: BrowserWorker | None = None
+        self.workbook: ClassamentoWorkbook | None = None
+        self.login_ready = False
         self.setWindowTitle("Visure")
         self.resize(760, 550)
         self.setMinimumSize(620, 510)
@@ -52,10 +56,10 @@ class VisureWindow(QMainWindow):
         self.file_name = QLabel("No file selected", objectName="fileName")
         self.file_name.setWordWrap(True)
         self.file_name.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        choose_file = QPushButton("Choose File…")
-        choose_file.clicked.connect(self.choose_file)
+        self.choose_file_button = QPushButton("Choose File…")
+        self.choose_file_button.clicked.connect(self.choose_file)
         file_row.addWidget(self.file_name, stretch=1)
-        file_row.addWidget(choose_file)
+        file_row.addWidget(self.choose_file_button)
         file_layout.addLayout(file_row)
 
         status_grid = QGridLayout()
@@ -66,8 +70,10 @@ class VisureWindow(QMainWindow):
         status_grid.addWidget(QLabel("Accepted format", objectName="muted"), 0, 0)
         status_grid.addWidget(QLabel("File validation", objectName="muted"), 0, 1)
         status_grid.addWidget(QLabel("Entries detected", objectName="muted"), 0, 2)
-        status_grid.addWidget(QLabel("To be defined"), 1, 0)
+        status_grid.addWidget(QLabel("Excel (.xlsx)"), 1, 0)
         self.validation = QLabel("Waiting for a file")
+        self.validation.setTextFormat(Qt.TextFormat.PlainText)
+        self.validation.setWordWrap(True)
         self.entries = QLabel("—")
         status_grid.addWidget(self.validation, 1, 1)
         status_grid.addWidget(self.entries, 1, 2)
@@ -121,7 +127,7 @@ class VisureWindow(QMainWindow):
     @Slot()
     def choose_file(self) -> None:
         logger.debug("Opening input file picker")
-        filename, _ = QFileDialog.getOpenFileName(self, "Choose an input file")
+        filename, _ = QFileDialog.getOpenFileName(self, "Choose an input workbook", filter="Excel (*.xlsx)")
         if not filename:
             logger.debug("Input file picker closed without a selection")
             return
@@ -132,12 +138,27 @@ class VisureWindow(QMainWindow):
         self.file_name.setTextFormat(Qt.TextFormat.PlainText)
         self.file_name.setText(path.name)
         self.file_name.setToolTip(str(path))
-        if check_readable_file(path):
-            self.validation.setText("Validation pending")
-            self.entries.setText("Pending")
-        else:
+        self.workbook = None
+        self.entries.setText("—")
+        self.scrape_button.setEnabled(False)
+        if not check_readable_file(path):
             self.validation.setText("File unreadable")
-            self.entries.setText("—")
+            return
+        try:
+            workbook = read_classamento_workbook(path)
+        except ClassamentoWorkbookError as error:
+            logger.warning("step=0 phase=workbook_input outcome=invalid error_type=%s", type(error).__name__)
+            self.validation.setText(str(error))
+            return
+
+        self.workbook = workbook
+        self.validation.setText("Valid Classamento workbook")
+        self.entries.setText(f"{workbook.eligible_rows} eligible · {len(workbook.parcels)} queued")
+        logger.info(
+            "step=0 phase=workbook_input outcome=validated eligible_rows=%d jobs=%d",
+            workbook.eligible_rows, len(workbook.parcels),
+        )
+        self.scrape_button.setEnabled(self.login_ready and self.verify_button.isEnabled())
 
     @Slot()
     def verify_login(self) -> None:
@@ -157,6 +178,7 @@ class VisureWindow(QMainWindow):
     def begin_browser_action(self, message: str) -> None:
         self.verify_button.setEnabled(False)
         self.scrape_button.setEnabled(False)
+        self.choose_file_button.setEnabled(False)
         self.show_browser_status(message)
 
     @Slot(str)
@@ -167,16 +189,33 @@ class VisureWindow(QMainWindow):
     @Slot(str, bool)
     def finish_browser_action(self, message: str, job_ready: bool) -> None:
         self.show_browser_status(message)
+        self.login_ready = job_ready
         self.verify_button.setEnabled(True)
-        self.scrape_button.setEnabled(job_ready)
+        self.choose_file_button.setEnabled(True)
+        self.scrape_button.setEnabled(job_ready and self.workbook is not None)
 
     @Slot()
     def start_scraping(self) -> None:
-        if not self.scrape_button.isEnabled() or self.browser_worker is None:
+        if not self.scrape_button.isEnabled() or self.browser_worker is None or self.workbook is None:
+            return
+        source = self.workbook.source
+        destination, _ = QFileDialog.getSaveFileName(
+            self, "Save Classamento results",
+            str(source.with_name(f"{source.stem}_Classamento.xlsx")), "Excel (*.xlsx)",
+        )
+        if not destination:
+            return
+        path = Path(destination)
+        if not path.suffix:
+            path = path.with_suffix(".xlsx")
+        try:
+            batch = SalernoBatch(self.workbook, path)
+        except (OSError, ValueError) as error:
+            self.show_browser_status(str(error))
             return
         logger.info("phase=job_setup action=start_requested job=salerno")
-        self.begin_browser_action("Starting the Salerno job")
-        self.browser_worker.request(BrowserAction.START_JOB)
+        self.begin_browser_action("Starting the Salerno jobs")
+        self.browser_worker.request(BrowserAction.START_JOB, batch)
 
     @Slot(str)
     def show_model_status(self, status: str) -> None:

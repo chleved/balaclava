@@ -16,6 +16,9 @@ VISURE_ENTRY_URL = "https://sister3.agenziaentrate.gov.it/Visure/Informativa.do?
 VISURE_URL = "https://sister3.agenziaentrate.gov.it/Visure/SceltaServizio.do?tipo=/T/TM/VCVC_"
 REQUEST_DATA_URL = "https://sister3.agenziaentrate.gov.it/Visure/DataRichiesta.do"
 SALERNO_RETURN_URL = "https://sister3.agenziaentrate.gov.it/Visure/SceltaLink.do?lista=IMM&codUfficio=FE"
+VISURA_PREVIEW_URL = "https://sister3.agenziaentrate.gov.it/Visure/vimm/RicercaIMM.do"
+VISURA_SUBMIT_URL = "https://sister3.agenziaentrate.gov.it/Visure/vpart/InoltraRichiestaVis.do"
+VISURA_READY_URL = "https://sister3.agenziaentrate.gov.it/Visure/CheckRichiesta"
 PROVINCE_LABEL = "Ufficio provinciale di:"
 PROVINCE_SELECTOR = 'select[name="listacom"]'
 _KNOWN_ROUTES = {
@@ -23,6 +26,7 @@ _KNOWN_ROUTES = {
     for url in (
         OPEN_SISTER_URL, SISTER_SERVICES_URL, PRIVACY_URL, VISURE_URL, REQUEST_DATA_URL, SALERNO_RETURN_URL,
         ACTIVE_SESSION_URL, ACTIVE_SESSION_LINK_URL, VISURE_ENTRY_URL,
+        VISURA_PREVIEW_URL, VISURA_SUBMIT_URL, VISURA_READY_URL,
     )
 }
 
@@ -52,6 +56,7 @@ class SisterCheckpoint(StrEnum):
     PRIVACY = "sister_privacy"
     SERVICE_SELECTION = "sister_service_selection"
     SALERNO_RETURN = "sister_salerno_return"
+    REQUEST_READY = "sister_request_ready"
 
 
 class SisterCheckError(RuntimeError):
@@ -147,6 +152,8 @@ async def identify_job_checkpoint(browser: SisterBrowser) -> SisterCheckpoint | 
         checkpoint = SisterCheckpoint.SERVICE_SELECTION
     elif _matches_page(destination, SALERNO_RETURN_URL):
         checkpoint = SisterCheckpoint.SALERNO_RETURN
+    elif _matches_page(destination, VISURA_READY_URL):
+        checkpoint = SisterCheckpoint.REQUEST_READY
     logger.info(
         "phase=job_route check=sister_checkpoint destination=%s checkpoint=%s",
         _log_destination(destination), checkpoint,

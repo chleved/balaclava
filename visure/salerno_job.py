@@ -1,5 +1,6 @@
 import logging
 from asyncio import sleep
+from collections.abc import Collection
 from dataclasses import dataclass
 from functools import partial
 from typing import Protocol
@@ -16,6 +17,7 @@ from .sister import (
     open_visure_service,
     verify_provincial_office,
 )
+from .sister_request import ready_request_id
 
 logger = logging.getLogger(__name__)
 SALERNO_PROVINCE = "SALERNO"
@@ -35,9 +37,15 @@ class SalernoEntry:
 PLACEHOLDER_ENTRY = SalernoEntry(comune="BUCCINO", foglio="3", particella="24")
 
 
-async def prepare_salerno_job(browser: SisterBrowser) -> SisterState:
+async def prepare_salerno_job(
+    browser: SisterBrowser, saved_requests: Collection[str] = ()
+) -> SisterState:
     """Reach the entry checkpoint, selecting the provincial office only when needed."""
     checkpoint = await identify_job_checkpoint(browser)
+    if checkpoint is SisterCheckpoint.REQUEST_READY and saved_requests:
+        if ready_request_id(await browser.current_url()) in saved_requests:
+            await open_salerno_return_page(browser)
+            return SisterState.READY
     return await follow_job_route(checkpoint, {
         SisterCheckpoint.PRIVACY: partial(_prepare_from_privacy, browser),
         SisterCheckpoint.SERVICE_SELECTION: partial(_prepare_from_service_selection, browser),

@@ -2,6 +2,7 @@ DOC_*
 /.playwright-token
 /artifacts/
 /logs/
+VISURE_PDF/
 /.venv/
 __pycache__/
 *.egg-info/

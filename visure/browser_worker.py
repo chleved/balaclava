@@ -7,6 +7,8 @@ from pathlib import Path
 from PySide6.QtCore import QThread, Signal
 
 from .browser_diagnostics import BrowserTrace, capture_browser_failure, save_browser_failure
+from .classamento_pdf import ClassamentoPdfError
+from .classamento_workbook import ClassamentoWorkbookError
 from .geoweb import (
     AUTHENTICATED_SELECTOR,
     GeowebCheckError,
@@ -16,13 +18,10 @@ from .geoweb import (
 )
 from .job_workflow import JobRouteError
 from .playwright_mcp import PlaywrightBrowser, PlaywrightConnectionError, connect_browser
-from .salerno_job import PLACEHOLDER_ENTRY, prepare_salerno_job, submit_salerno_entry
-from .sister import SisterCheckError, SisterState, open_sister_session
+from .salerno_batch import SalernoBatch, run_salerno_batch
+from .sister import SisterCheckError, open_sister_session
 
 logger = logging.getLogger(__name__)
-
-_MANUAL_VISURE = "Resolve the prompt or sign in again in Chrome, then click Verify Log In"
-
 
 class BrowserAction(Enum):
     VERIFY_LOGIN = "verify_login"
@@ -40,15 +39,19 @@ class BrowserWorker(QThread):
         self.pending: asyncio.Event | None = None
         self.task: asyncio.Task | None = None
         self.action = BrowserAction.VERIFY_LOGIN
+        self.batch: SalernoBatch | None = None
         self._sister_expiry_recovery_used = False
 
-    def request(self, action: BrowserAction) -> None:
+    def request(self, action: BrowserAction, batch: SalernoBatch | None = None) -> None:
         loop, pending = self.loop, self.pending
         if loop is not None and pending is not None:
-            loop.call_soon_threadsafe(self._set_pending_action, action, pending)
+            loop.call_soon_threadsafe(self._set_pending_action, action, batch, pending)
 
-    def _set_pending_action(self, action: BrowserAction, pending: asyncio.Event) -> None:
+    def _set_pending_action(
+        self, action: BrowserAction, batch: SalernoBatch | None, pending: asyncio.Event
+    ) -> None:
         self.action = action
+        self.batch = batch
         pending.set()
 
     def stop(self) -> None:
@@ -86,19 +89,15 @@ class BrowserWorker(QThread):
         if not job_ready:
             return "Verify Log In before starting a job.", False
 
-        trace.phase = "salerno_job_setup"
-        self.status.emit("Preparing the Salerno job in Sister")
-        state = await prepare_salerno_job(browser)
-        if state is SisterState.MANUAL_ACTION:
-            trace.phase = "sister_step_4_1"
-            if not trace.sister_session_expired():
-                await capture_browser_failure(self.project_root, trace, "ManualSisterAction", browser)
-            return _MANUAL_VISURE, False
+        if self.batch is None:
+            return "Choose a validated input workbook and an output file before starting.", True
 
-        trace.phase = "salerno_entry"
-        self.status.emit("Filling the Sister entry and clicking Visura")
-        await submit_salerno_entry(browser, PLACEHOLDER_ENTRY)
-        return "Visura submitted. Review the current page in Chrome.", False
+        def progress(phase: str, message: str) -> None:
+            trace.phase = phase
+            self.status.emit(message)
+
+        count = await run_salerno_batch(browser, self.batch, progress)
+        return f"Saved Classamento results ({count}) to {self.batch.destination.name}.", False
 
     async def _run_action(
         self, browser: PlaywrightBrowser, trace: BrowserTrace, job_ready: bool
@@ -164,7 +163,8 @@ class BrowserWorker(QThread):
                                 message = (
                                     str(error)
                                     if isinstance(error, (
-                                        GeowebCheckError, JobRouteError, SisterCheckError, PlaywrightConnectionError
+                                        GeowebCheckError, JobRouteError, SisterCheckError, PlaywrightConnectionError,
+                                        ClassamentoPdfError, ClassamentoWorkbookError,
                                     ))
                                     else "Browser check stopped. Inspect the current Chrome page."
                                 )

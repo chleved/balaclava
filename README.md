@@ -1,6 +1,6 @@
 # Visure
 
-Visure is a PySide6 desktop app that verifies a Geoweb login and submits a cadastral search in Sister. The current workflow submits one placeholder entry. The file picker checks readability. The input format, entry counting, and result collection are still pending. The status bar shows browser progress and OCR model availability.
+Visure is a PySide6 desktop app for Salerno cadastral searches in Sister. It validates a Classamento workbook, queues land parcels, and writes verified PDF results into an Excel copy. The status bar shows browser progress and OCR model availability. Automatic PDF saving is pending verification.
 
 ## Set up and run on Windows
 
@@ -11,7 +11,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1
 .\.venv\Scripts\python.exe -m visure
 ```
 
-If the Windows prerequisites and virtual environment are already in place, refresh the Python dependencies from the project directory with `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`. The requirements file installs the project using the runtime dependencies declared in `pyproject.toml`, which are PySide6, ONNX Runtime, and the MCP Python SDK.
+If the Windows prerequisites and virtual environment are already in place, refresh the Python dependencies from the project directory with `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`. The requirements file uses `pyproject.toml` for PySide6, ONNX Runtime, the MCP Python SDK, openpyxl, and pdfplumber.
 
 ## OCR models
 
@@ -35,7 +35,9 @@ Install the extension in the Chrome profile you use for Geoweb. Visure starts Pl
 
 Use one Playwright connection for **Verify Log In** and **Start Scraping** during live tests. Opening `SceltaServizio.do` directly after the privacy page produced **Sessione scaduta** even on the same connection. The verified route enters through `Informativa.do` and follows **Conferma Lettura** when Sister shows it.
 
-**Verify Log In** runs checkpoints 1–3, starting at the Geoweb services URL and stopping at Sister's privacy page or a verified service selection page. Complete Geoweb sign-in in Chrome if prompted, then click **Verify Log In** again. **Start Scraping** is enabled after verification and runs the Salerno setup and one placeholder entry. Both buttons are disabled while a browser action runs.
+**Verify Log In** runs checkpoints 1–3, starting at the Geoweb services URL and stopping at Sister's privacy page or a verified service selection page. Complete Geoweb sign-in in Chrome if prompted, then click **Verify Log In** again. **Start Scraping** is enabled once the workbook and login are verified. It asks for a destination workbook before starting the queue. Both buttons are disabled while a browser action runs.
+
+**Phase 0.** Select an `.xlsx` workbook with a **Verifica particelle** sheet and **Comune**, **Foglio**, **Particella**, and **Esito** columns. Visure queues only rows whose **Esito** is **Corrispondenza numerica preliminare**. It validates the municipality against Classamento’s Salerno list and requires positive whole numbers for Foglio and Particella. Duplicate eligible rows become one Job A and all receive the corresponding result in the Excel copy. The file picker shows both counts.
 
 1. Open `https://www.geoweb.it/PortaleGeoweb/Private/serviziPage.aspx?v=3`. The protected services page contains a link to `apriServizio.aspx?idServizio=1`. The live signed-out page redirects to `/PortaleGeoweb/oops/oopsPage.aspx` and displays “SESSIONE SCADUTA”.
    1. If the session has expired, open `https://www.geoweb.it/`. The usual redirect is to `https://www.geoweb.it/PortaleGeoweb/public/index.aspx`. Use the landing page regardless of whether that redirect occurs.
@@ -49,11 +51,12 @@ Use one Playwright connection for **Verify Log In** and **Start Scraping** durin
 
 5. Select **SALERNO Territorio** in the dropdown next to “Ufficio provinciale di:”, then click **Applica**. Verify that Sister opens `https://sister3.agenziaentrate.gov.it/Visure/DataRichiesta.do`. The current job selects the province during setup, once per job.
 6. Open `https://sister3.agenziaentrate.gov.it/Visure/SceltaLink.do?lista=IMM&codUfficio=FE` and verify the host, path, list, and office. This is the earliest return point for another job of the same type. If the browser is already there, reuse the page without selecting the province again.
-7. Verify that the “Ufficio provinciale di:” heading names **SALERNO** or **SALERNO Territorio**. Then select **BUCCINO** in **Comune**, fill **Foglio** with `3` and **Particella** with `24`, and click **Visura**. These values are placeholders until the input format is defined. The Comune option must match the name exactly apart from case. If the office, option, or fields cannot be verified, stop on the current page and report the failed step.
+7. Verify the **SALERNO** office heading. Select the queued **Comune**, fill **Foglio** and **Particella**, then click **Visura**. The Comune option must match exactly apart from case. The live test with BUCCINO, Foglio 3, and Particella 24 reached `/Visure/vimm/RicercaIMM.do`.
+8. Verify and record the `RicercaIMM.do` preview URL. The preview check for **Comune**, **Foglio**, and **Particella** currently always passes as a placeholder. Select **Sintetica**, accept the known PDF-format alert if it appears, and verify PDF format before clicking **Inoltra**. A security-code prompt or an unfamiliar browser dialog stops the job on the current page.
+9. Verify `/Visure/CheckRichiesta`, its numeric request ID, and the notice that its document is ready. **Salva** is a placeholder until the live request can be inspected. Classamento uses Chrome's Downloads folder. Visure stops before clicking **Salva** until it can save the PDF directly to disk without Chrome or a PDF viewer opening it. When Playwright is available, inspect the **Salva** control and record the download request URL, method, and any required form fields.
+10. Read the PDF from `VISURE_PDF/DOC_<request-id>.pdf` next to the destination workbook. Verify the parcel in the PDF heading and Classamento table, then write the result into an Excel copy with **Provincia** in the first column. Save each result before starting the next job. The source workbook stays in place. The parser is covered by offline tests and still needs verification with a real **Sintetica** PDF.
 
-The live submission for the placeholder entry landed on `/Visure/vimm/RicercaIMM.do`. Result collection is pending research. The activity log at `logs/visure.log` records Playwright calls, destinations, checked markers, elapsed times, and outcomes. It excludes URL queries, browser responses, extension tokens, and form contents.
-
-Job workflows choose a route from the page they verify in Chrome. They can distinguish forms that share a URL by checking their controls or selected service. The ordered job runner supports saving each result before starting the next job. The GUI currently uses the route dispatcher for the Salerno placeholder and recognizes the same-job return point.
+Visure records requests in `VISURE_PDF` before **Inoltra** so a retry can reuse a saved PDF or continue from the same confirmed request. If submission could not be confirmed, check **Richieste** before retrying. Keep the same destination folder when resuming a queue.
 
 ### Browser failures and recovery
 
@@ -67,7 +70,7 @@ For each new navigation, define the expected destination and any control that co
 | 5, apply the provincial office | Sister has shown **Sessione scaduta** after **Applica**. A separate run reached an unrecognized Sister error after **Applica** with no expiry marker. | For confirmed expiry, capture the page, click **Esci**, and run **Verify Log In** once. The other error still needs an identifying page marker before it can use the same recovery. |
 | 7, verify the office and Comune | The live Salerno setup showed **SALERNO Territorio** in the heading and **BUCCINO** in the Comune dropdown. | Stop before filling the cadastral fields or clicking **Visura** if the heading or exact Comune option is missing. |
 
-If a browser check fails, Visure saves `logs/browser-failure.json` with the failed phase, last Playwright action, and most recent page and control checks. When the tab is accessible, the report links to its full HTML in the gitignored `logs/browser-failures/` directory. The capture can contain private page contents.
+The activity log at `logs/visure.log` records Playwright calls, destinations, checks, elapsed times, and outcomes. If a browser check fails, Visure saves `logs/browser-failure.json` and links to the tab's full HTML in the gitignored `logs/browser-failures/` directory when Playwright can read it. The capture can contain private page contents.
 
 When Sister explicitly shows **Sessione scaduta**, Visure captures the page, clicks **Esci**, and runs **Verify Log In** once. If **Esci** is missing or Sister expires again, Visure leaves Chrome on the current page and waits for the user to click **Verify Log In**. A successful explicit verification allows one new automatic recovery. For other failures, Visure stops at the current page and leaves it open in the **Visure** Chrome tab group.
 

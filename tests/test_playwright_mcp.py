@@ -37,6 +37,66 @@ class ParametersTests(unittest.TestCase):
 
 
 class PlaywrightBrowserTests(unittest.IsolatedAsyncioTestCase):
+    async def test_sintetica_accepts_only_the_expected_pdf_alert(self) -> None:
+        pdf_notice = (
+            '### Modal state\n'
+            '- ["alert" dialog with message "Attenzione: La visura Sintetica è disponibile solo nel formato PDF."]'
+            ': can be handled by browser_handle_dialog'
+        )
+        for notice in ("", pdf_notice):
+            with self.subTest(with_dialog=bool(notice)):
+                session = AsyncMock()
+                before = CallToolResult(content=[TextContent(
+                    type="text", text='### Result\n{"checked": false, "pdfFormat": false}',
+                )])
+                clicked = CallToolResult(content=[TextContent(type="text", text=notice)])
+                after = CallToolResult(content=[TextContent(
+                    type="text", text='### Result\n{"checked": true, "pdfFormat": true}',
+                )])
+                session.call_tool.side_effect = (
+                    [before, clicked, CallToolResult(content=[]), after] if notice else [before, clicked, after]
+                )
+
+                await PlaywrightBrowser(session).select_synthetic_pdf()
+
+                calls = [call.args for call in session.call_tool.await_args_list]
+                self.assertEqual(calls[1], ("browser_click", {
+                    "target": 'input[type="radio"][name="tipoVisura"][value="4"]:visible',
+                }))
+                self.assertEqual(calls[2:-1], [("browser_handle_dialog", {"accept": True})] if notice else [])
+                self.assertIn("formato documento: pdf", calls[-1][1]["function"])
+
+    async def test_sintetica_leaves_unexpected_dialog_open(self) -> None:
+        session = AsyncMock()
+        session.call_tool.side_effect = [
+            CallToolResult(content=[TextContent(type="text", text='### Result\n{"checked": false}')]),
+            CallToolResult(content=[TextContent(
+                type="text", text='### Modal state\n- ["confirm" dialog with message "Request approval"]: '
+                "can be handled by browser_handle_dialog",
+            )]),
+        ]
+        with self.assertRaisesRegex(PlaywrightConnectionError, "unexpected browser dialog"):
+            await PlaywrightBrowser(session).select_synthetic_pdf()
+
+        self.assertEqual([call.args[0] for call in session.call_tool.await_args_list], [
+            "browser_evaluate", "browser_click",
+        ])
+
+    async def test_sintetica_requires_pdf_format_even_if_radio_is_already_selected(self) -> None:
+        session = AsyncMock()
+        session.call_tool.return_value = CallToolResult(content=[TextContent(
+            type="text", text='### Result\n{"checked": true, "pdfFormat": false}',
+        )])
+        with self.assertRaisesRegex(PlaywrightConnectionError, "PDF format"):
+            await PlaywrightBrowser(session).select_synthetic_pdf()
+        self.assertEqual(session.call_tool.await_count, 1)
+
+    async def test_unverified_pdf_download_does_not_click_save(self) -> None:
+        session = AsyncMock()
+        with self.assertRaisesRegex(PlaywrightConnectionError, "file-only PDF download is pending"):
+            await PlaywrightBrowser(session).save_sister_pdf("123", Path("DOC_123.pdf"))
+        session.call_tool.assert_not_awaited()
+
     async def test_capturing_page_html_preserves_original_failure_trace(self) -> None:
         html = "<!DOCTYPE html>\n<html><body>" + "x" * 150_000 + "</body></html>"
         session = AsyncMock()

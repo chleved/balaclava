@@ -22,6 +22,21 @@ PLAYWRIGHT_PACKAGE = "@playwright/mcp@0.0.87"
 MANAGED_NODE = "node-v24.24.0-win-x64"
 TOKEN_VARIABLE = "PLAYWRIGHT_MCP_EXTENSION_TOKEN"
 _PAGE_URL = re.compile(r"^- Page URL: (\S+)", re.MULTILINE)
+_MODAL_SECTION = re.compile(r"^### Modal state\r?\n(.*?)(?=^### |\Z)", re.MULTILINE | re.DOTALL)
+_SYNTHETIC_RADIO = 'input[type="radio"][name="tipoVisura"][value="4"]'
+_SYNTHETIC_PDF_ALERT = (
+    '- ["alert" dialog with message "Attenzione: La visura Sintetica è disponibile solo nel formato PDF."]: '
+    "can be handled by browser_handle_dialog"
+)
+
+_OBSERVE_SYNTHETIC_PDF = rf"""() => {{
+    const visible = element =>
+        element.getClientRects().length > 0 && getComputedStyle(element).visibility === 'visible';
+    const radios = [...document.querySelectorAll({json.dumps(_SYNTHETIC_RADIO)})].filter(visible);
+    const pdfFormat = [...document.querySelectorAll('td, [role=cell]')].filter(visible).some(cell =>
+        cell.innerText.replace(/\s+/g, ' ').trim().toLowerCase() === 'formato documento: pdf');
+    return {{checked: radios.length === 1 ? radios[0].checked : null, pdfFormat}};
+}}"""
 
 _OBSERVE_PAGE = r"""() => {
     const visible = element =>
@@ -260,6 +275,31 @@ class PlaywrightBrowser:
         name = json.dumps(label)
         await self.click(f"a[href={json.dumps(matches[0])}]:visible >> internal:text={name}i")
         return True
+
+    async def select_synthetic_pdf(self) -> None:
+        state = await self._evaluate(_OBSERVE_SYNTHETIC_PDF)
+        if not isinstance(state, dict) or not isinstance(state.get("checked"), bool):
+            raise PlaywrightConnectionError("Sister's Sintetica radio button is missing or ambiguous.")
+
+        if not state["checked"]:
+            response = await self._call("browser_click", {"target": f"{_SYNTHETIC_RADIO}:visible"})
+            dialog = _MODAL_SECTION.search(response)
+            logger.info("step=8 phase=synthetic_pdf check=native_dialog present=%s", dialog is not None)
+            if dialog:
+                if dialog[1].strip() != _SYNTHETIC_PDF_ALERT:
+                    raise PlaywrightConnectionError("An unexpected browser dialog is open. Check Chrome.")
+                await self._call("browser_handle_dialog", {"accept": True})
+            state = await self._evaluate(_OBSERVE_SYNTHETIC_PDF)
+
+        checked = isinstance(state, dict) and state.get("checked") is True
+        pdf_format = isinstance(state, dict) and state.get("pdfFormat") is True
+        logger.info("step=8 phase=synthetic_pdf check=selection checked=%s pdf_format=%s", checked, pdf_format)
+        if not (checked and pdf_format):
+            raise PlaywrightConnectionError("Sister did not confirm the Sintetica selection in PDF format.")
+
+    async def save_sister_pdf(self, request_id: str, destination: Path) -> None:
+        # TODO: Verify the Salva request and capture its PDF response outside Chrome's download handler.
+        raise PlaywrightConnectionError("Sister's file-only PDF download is pending verification. Check Chrome.")
 
     async def _find_labeled_control(
         self, selector: str, label: str, option: str | None = None
