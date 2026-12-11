@@ -9,7 +9,6 @@ from openpyxl import Workbook, load_workbook
 from visure.classamento_pdf import ClassamentoPdfError, ClassamentoResult, read_classamento_pdf
 from visure.classamento_workbook import (
     ELIGIBLE_OUTCOME,
-    SHEET_NAME,
     ClassamentoWorkbookError,
     Parcel,
     read_classamento_workbook,
@@ -18,6 +17,8 @@ from visure.classamento_workbook import (
 
 BUCCINO = Parcel("BUCCINO", "B242", 3, 24)
 PALOMONTE = Parcel("PALOMONTE", "G292", 5, 7)
+_WORKSHEET_NAME = "Salerno July"
+_HEADERS = ("Comune", "Foglio", "Particella", "Esito")
 _PDF_HEADER = "Comune di BUCCINO (Codice: B242) (SA) Catasto Terreni Foglio: 003 Particella: 24"
 _TABLE = [
     ["N.", "DATI CLASSAMENTO", None, None, None, None, None, None, None, None, "DATI DERIVANTI DA"],
@@ -33,7 +34,7 @@ class ClassamentoWorkbookTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
 
-    def _source(self, *, rows=(), headers=("Comune", "Foglio", "Particella", "Esito"), sheet_name=SHEET_NAME):
+    def _source(self, *, rows=(), headers=_HEADERS, sheet_name=_WORKSHEET_NAME):
         source = self.root / "source.xlsx"
         book = Workbook()
         sheet = book.active
@@ -54,24 +55,48 @@ class ClassamentoWorkbookTests(unittest.TestCase):
             ("BUCCINO", 3, 24, ELIGIBLE_OUTCOME),
         ])
         workbook = read_classamento_workbook(source)
+        self.assertEqual(workbook.worksheet_name, _WORKSHEET_NAME)
         self.assertEqual(workbook.parcels, (BUCCINO, PALOMONTE))
         self.assertEqual(workbook.eligible_rows, 3)
         self.assertEqual(workbook.parcel_rows, ((2, BUCCINO), (4, PALOMONTE), (5, BUCCINO)))
 
     def test_validates_sheet_fields_and_eligible_numeric_values(self) -> None:
-        for headers, rows, sheet_name, error in (
-            (("Comune", "Foglio", "Particella", "Esito"), [], "Different", "must contain"),
-            (("Comune", "Foglio", "Esito"), [], SHEET_NAME, "Particella.*missing"),
-            (("Comune", "Foglio", "Particella", "Esito"), [], SHEET_NAME, "No rows"),
-            (("Comune", "Foglio", "Particella", "Esito"), [("BUCCINO", 0, 3, ELIGIBLE_OUTCOME)],
-             SHEET_NAME, "Row 2.*positive whole"),
-            (("Comune", "Foglio", "Particella", "Esito"), [("BOLOGNA", 1, 3, ELIGIBLE_OUTCOME)],
-             SHEET_NAME, "Row 2.*unsupported"),
+        for headers, rows, error in (
+            (("Comune", "Foglio", "Esito"), [], "No worksheet.*Particella"),
+            ((*_HEADERS, "Comune"), [], "No worksheet.*Comune"),
+            (_HEADERS, [], "No rows"),
+            (_HEADERS, [("BUCCINO", 0, 3, ELIGIBLE_OUTCOME)], "Row 2.*positive whole"),
+            (_HEADERS, [("BOLOGNA", 1, 3, ELIGIBLE_OUTCOME)], "Row 2.*unsupported"),
         ):
             with self.subTest(error=error):
-                source = self._source(rows=rows, headers=headers, sheet_name=sheet_name)
+                source = self._source(rows=rows, headers=headers)
                 with self.assertRaisesRegex(ClassamentoWorkbookError, error):
                     read_classamento_workbook(source)
+
+    def test_selects_the_tab_by_headers_even_when_another_tab_is_active(self) -> None:
+        source = self._source(
+            headers=("esito", " Particella ", "FOGLIO", "Comune"),
+            rows=[(ELIGIBLE_OUTCOME, 24, 3, "BUCCINO")],
+            sheet_name="Parcels to verify",
+        )
+        book = load_workbook(source)
+        book.active = 1
+        book.save(source)
+        book.close()
+
+        workbook = read_classamento_workbook(source)
+        self.assertEqual(workbook.worksheet_name, "Parcels to verify")
+        self.assertEqual(workbook.parcels, (BUCCINO,))
+
+    def test_rejects_multiple_tabs_with_the_required_columns(self) -> None:
+        source = self._source(rows=[("BUCCINO", 3, 24, ELIGIBLE_OUTCOME)])
+        book = load_workbook(source)
+        book.create_sheet("Another parcel list").append(_HEADERS)
+        book.save(source)
+        book.close()
+
+        with self.assertRaisesRegex(ClassamentoWorkbookError, "Multiple worksheets"):
+            read_classamento_workbook(source)
 
     def test_export_fills_duplicate_rows_and_preserves_input(self) -> None:
         source = self._source(
@@ -94,7 +119,7 @@ class ClassamentoWorkbookTests(unittest.TestCase):
         self.assertEqual(source.read_bytes(), original_bytes)
         book = load_workbook(output)
         try:
-            sheet = book[SHEET_NAME]
+            sheet = book[_WORKSHEET_NAME]
             columns = {cell.value: cell.column for cell in sheet[1]}
             self.assertEqual(sheet["A1"].value, "Provincia")
             self.assertEqual(sum(cell.value == "Qualità" for cell in sheet[1]), 1)
@@ -121,6 +146,9 @@ class ClassamentoWorkbookTests(unittest.TestCase):
         with self.assertRaisesRegex(ClassamentoWorkbookError, "different from the source"):
             write_classamento_workbook(workbook, {}, source)
         self._source(rows=[("PALOMONTE", 5, 7, ELIGIBLE_OUTCOME)])
+        with self.assertRaisesRegex(ClassamentoWorkbookError, "source workbook changed"):
+            write_classamento_workbook(workbook, {}, self.root / "result.xlsx")
+        self._source(rows=[("BUCCINO", 3, 24, ELIGIBLE_OUTCOME)], sheet_name="Renamed")
         with self.assertRaisesRegex(ClassamentoWorkbookError, "source workbook changed"):
             write_classamento_workbook(workbook, {}, self.root / "result.xlsx")
 

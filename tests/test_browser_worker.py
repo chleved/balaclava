@@ -24,7 +24,7 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(folder.cleanup)
         root = Path(folder.name)
         parcel = Parcel("BUCCINO", "B242", 3, 24)
-        workbook = ClassamentoWorkbook(root / "input.xlsx", (parcel,), 1, ((2, parcel),))
+        workbook = ClassamentoWorkbook(root / "input.xlsx", "Parcels", (parcel,), 1, ((2, parcel),))
         worker = BrowserWorker(root)
         worker.batch = SalernoBatch(workbook, root / "output.xlsx")
         return worker

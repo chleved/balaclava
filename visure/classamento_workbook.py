@@ -17,7 +17,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SHEET_NAME = "Verifica particelle"
 ELIGIBLE_OUTCOME = "Corrispondenza numerica preliminare"
 PROVINCE = "SALERNO"
 MUNICIPALITY_CODES = {
@@ -58,6 +57,7 @@ class Parcel:
 @dataclass(frozen=True)
 class ClassamentoWorkbook:
     source: Path
+    worksheet_name: str
     parcels: tuple[Parcel, ...]
     eligible_rows: int
     parcel_rows: tuple[tuple[int, Parcel], ...]
@@ -83,7 +83,7 @@ def _column_indices(headers: tuple[object, ...], name: str) -> list[int]:
     ]
 
 
-def _read_parcel_rows(source: Path) -> tuple[tuple[int, Parcel], ...]:
+def _read_parcel_rows(source: Path) -> tuple[str, tuple[tuple[int, Parcel], ...]]:
     logger.info("step=0 phase=classamento_workbook action=read_xlsx")
     try:
         book = load_workbook(source, read_only=True, data_only=True)
@@ -92,18 +92,21 @@ def _read_parcel_rows(source: Path) -> tuple[tuple[int, Parcel], ...]:
                        type(error).__name__)
         raise ClassamentoWorkbookError("The Excel workbook could not be read.") from error
     try:
-        if SHEET_NAME not in book.sheetnames:
-            raise ClassamentoWorkbookError(f"The workbook must contain the '{SHEET_NAME}' sheet.")
+        matching_sheets = []
+        for sheet in book.worksheets:
+            headers = next(sheet.values, ())
+            matches = [_column_indices(headers, name) for name in _INPUT_COLUMNS]
+            if all(len(matches_for_column) == 1 for matches_for_column in matches):
+                matching_sheets.append((sheet.title, tuple(match[0] for match in matches)))
+        if not matching_sheets:
+            raise ClassamentoWorkbookError(
+                "No worksheet has one of each required column in its first row (Comune, Foglio, Particella, Esito)."
+            )
+        if len(matching_sheets) > 1:
+            raise ClassamentoWorkbookError("Multiple worksheets have the required columns. Keep one matching sheet.")
 
-        rows = book[SHEET_NAME].iter_rows(values_only=True)
-        headers = next(rows, ())
-        columns = []
-        for header in _INPUT_COLUMNS:
-            matches = _column_indices(headers, header)
-            if len(matches) != 1:
-                raise ClassamentoWorkbookError(f"The '{header}' column is missing or duplicated.")
-            columns.append(matches[0])
-
+        worksheet_name, columns = matching_sheets[0]
+        rows = book[worksheet_name].iter_rows(min_row=2, values_only=True)
         eligible_rows = []
         for row_number, row in enumerate(rows, start=2):
             comune, foglio, particella, outcome = (row[index] if index < len(row) else None for index in columns)
@@ -123,7 +126,7 @@ def _read_parcel_rows(source: Path) -> tuple[tuple[int, Parcel], ...]:
 
         if not eligible_rows:
             raise ClassamentoWorkbookError(f"No rows have Esito '{ELIGIBLE_OUTCOME}'.")
-        return tuple(eligible_rows)
+        return worksheet_name, tuple(eligible_rows)
     finally:
         book.close()
 
@@ -132,11 +135,11 @@ def read_classamento_workbook(source: Path) -> ClassamentoWorkbook:
     if source.suffix.casefold() != ".xlsx":
         raise ClassamentoWorkbookError("Choose an Excel workbook with the .xlsx extension.")
     source = source.resolve()
-    rows = _read_parcel_rows(source)
+    worksheet_name, rows = _read_parcel_rows(source)
     parcels = tuple(dict.fromkeys(parcel for _, parcel in rows))
     logger.info("step=0 phase=classamento_workbook outcome=validated eligible_rows=%d unique_jobs=%d",
                 len(rows), len(parcels))
-    return ClassamentoWorkbook(source, parcels, len(rows), rows)
+    return ClassamentoWorkbook(source, worksheet_name, parcels, len(rows), rows)
 
 
 def _headers(sheet: Worksheet) -> tuple[object, ...]:
@@ -226,14 +229,14 @@ def write_classamento_workbook(
         raise ClassamentoWorkbookError("Choose an output workbook different from the source.")
     if any(parcel not in workbook.parcels or result.parcel != parcel for parcel, result in results.items()):
         raise ClassamentoWorkbookError("A PDF result does not match the queued parcel.")
-    if _read_parcel_rows(workbook.source) != workbook.parcel_rows:
+    if _read_parcel_rows(workbook.source) != (workbook.worksheet_name, workbook.parcel_rows):
         raise ClassamentoWorkbookError("The source workbook changed after the queue was validated.")
 
     logger.info("step=10 phase=classamento_workbook action=write_xlsx completed_jobs=%d", len(results))
     book = load_workbook(workbook.source)
     temporary_path = None
     try:
-        sheet = book[SHEET_NAME]
+        sheet = book[workbook.worksheet_name]
         _move_province_to_front(sheet)
         last_source_column = sheet.max_column
         result_columns = _result_columns(sheet)

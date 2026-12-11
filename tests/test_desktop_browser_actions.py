@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QApplication
 from openpyxl import Workbook
 
 from visure.browser_worker import BrowserAction
-from visure.classamento_workbook import ELIGIBLE_OUTCOME, SHEET_NAME
+from visure.classamento_workbook import ELIGIBLE_OUTCOME
 from visure.desktop import VisureWindow
 
 
@@ -44,7 +44,7 @@ class DesktopBrowserActionsTest(unittest.TestCase):
         destination = Path(folder.name) / "result.xlsx"
         workbook = Workbook()
         sheet = workbook.active
-        sheet.title = SHEET_NAME
+        sheet.title = "Salerno July"
         sheet.append(("Comune", "Foglio", "Particella", "Esito"))
         sheet.append(("Buccino", 3, 24, ELIGIBLE_OUTCOME))
         sheet.append(("BUCCINO", 3, 24, ELIGIBLE_OUTCOME))

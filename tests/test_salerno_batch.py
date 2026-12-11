@@ -16,7 +16,7 @@ class SalernoBatchTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(folder.cleanup)
         root = Path(folder.name)
         self.parcel = Parcel("BUCCINO", "B242", 3, 24)
-        workbook = ClassamentoWorkbook(root / "input.xlsx", (self.parcel,), 1, ((2, self.parcel),))
+        workbook = ClassamentoWorkbook(root / "input.xlsx", "Parcels", (self.parcel,), 1, ((2, self.parcel),))
         self.batch = SalernoBatch(workbook, root / "output.xlsx")
 
     async def test_download_failure_persists_request_without_resubmitting_on_retry(self) -> None:
