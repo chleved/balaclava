@@ -40,6 +40,7 @@ class BrowserWorker(QThread):
         self.pending: asyncio.Event | None = None
         self.task: asyncio.Task | None = None
         self.action = BrowserAction.VERIFY_LOGIN
+        self._sister_expiry_recovery_used = False
 
     def request(self, action: BrowserAction) -> None:
         loop, pending = self.loop, self.pending
@@ -109,9 +110,16 @@ class BrowserWorker(QThread):
                 raise
         else:
             if not trace.sister_session_expired():
+                if self.action is BrowserAction.VERIFY_LOGIN and result[1]:
+                    self._sister_expiry_recovery_used = False
                 return result
 
         save_browser_failure(self.project_root, trace, "SisterSessionExpired")
+        if self._sister_expiry_recovery_used:
+            logger.warning("phase=%s check=sister_session_expired outcome=recovery_limit_reached", trace.phase)
+            return "Sister session expired again. Check Chrome, then click Verify Log In to continue.", False
+
+        self._sister_expiry_recovery_used = True
         logger.info("phase=%s check=sister_session_expired action=verify_login_again", trace.phase)
         self.status.emit("Sister session expired. Running Verify Log In again")
         return await self._verify_login(browser, trace)

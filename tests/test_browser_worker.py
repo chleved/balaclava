@@ -63,6 +63,36 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
                 await worker._run_action(AsyncMock(), trace, False)
         self.assertEqual(verify.await_count, 2)
 
+    async def test_sister_expiry_after_recovery_requires_explicit_verification(self) -> None:
+        worker = self.create_worker()
+        browser = AsyncMock()
+        worker.action = BrowserAction.START_JOB
+
+        async def expired(_):
+            browser.trace.observe_page(SISTER_SERVICES_URL, {"session_expired": True})
+            return SisterState.MANUAL_ACTION
+
+        async def run_action(job_ready=True):
+            browser.trace = BrowserTrace()
+            return await worker._run_action(browser, browser.trace, job_ready)
+
+        with (
+            patch("visure.browser_worker.prepare_salerno_job", side_effect=expired),
+            patch.object(worker, "_verify_login", return_value=("Login verified", True)) as verify,
+        ):
+            self.assertEqual(await run_action(), ("Login verified", True))
+            message, ready = await run_action()
+            self.assertIn("expired again", message)
+            self.assertFalse(ready)
+            self.assertTrue(browser.trace.sister_session_expired())
+            verify.assert_awaited_once()
+
+            worker.action = BrowserAction.VERIFY_LOGIN
+            self.assertEqual(await run_action(job_ready=False), ("Login verified", True))
+            worker.action = BrowserAction.START_JOB
+            self.assertEqual(await run_action(), ("Login verified", True))
+            self.assertEqual(verify.await_count, 3)
+
     async def test_each_request_starts_at_services_on_one_connection(self) -> None:
         calls = []
 
