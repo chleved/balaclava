@@ -1,4 +1,5 @@
 import logging
+from asyncio import sleep
 from dataclasses import dataclass
 from functools import partial
 from typing import Protocol
@@ -43,6 +44,8 @@ async def prepare_salerno_job(browser: SisterBrowser) -> SisterState:
 
 
 async def _prepare_from_privacy(browser: SisterBrowser) -> SisterState:
+    logger.info("step=4 phase=visure action=wait_after_privacy delay_seconds=2")
+    await sleep(2)
     state = await open_visure_service(browser)
     if state is SisterState.READY:
         return await _prepare_from_service_selection(browser)

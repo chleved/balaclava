@@ -157,12 +157,14 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
                     SERVICES_URL, OPEN_SISTER_URL, "Conferma",
                 ])
                 worker.request(BrowserAction.START_JOB)
-                manual = await asyncio.wait_for(results.get(), 2)
+                with patch("visure.salerno_job.sleep"):
+                    manual = await asyncio.wait_for(results.get(), 2)
                 worker.request(BrowserAction.VERIFY_LOGIN)
                 reverified = await asyncio.wait_for(results.get(), 2)
                 self.assertTrue(reverified[1])
                 worker.request(BrowserAction.START_JOB)
-                prepared = await asyncio.wait_for(results.get(), 2)
+                with patch("visure.salerno_job.sleep"):
+                    prepared = await asyncio.wait_for(results.get(), 2)
                 worker.request(BrowserAction.START_JOB)
                 duplicate = await asyncio.wait_for(results.get(), 2)
             finally:

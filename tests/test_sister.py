@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import AsyncMock, call
+from unittest.mock import AsyncMock, call, patch
 
 from visure.job_workflow import JobRouteError
 from visure.salerno_job import prepare_salerno_job
@@ -26,7 +26,14 @@ class SisterTests(unittest.IsolatedAsyncioTestCase):
         browser.navigate.side_effect = [VISURE_URL, SALERNO_RETURN_URL]
         browser.select_labeled_option.return_value = True
         browser.click_control_if_visible.return_value = True
-        self.assertIs(await prepare_salerno_job(browser), SisterState.READY)
+
+        async def verify_pause_delay(seconds: int) -> None:
+            self.assertEqual(seconds, 2)
+            browser.navigate.assert_not_awaited()
+
+        with patch("visure.salerno_job.sleep", side_effect=verify_pause_delay) as pause:
+            self.assertIs(await prepare_salerno_job(browser), SisterState.READY)
+        pause.assert_awaited_once()
         self.assertEqual(browser.mock_calls, [
             call.current_url(), call.navigate(VISURE_URL), call.current_url(),
             call.select_labeled_option("Ufficio provinciale di:", "SALERNO"),
@@ -215,7 +222,7 @@ class SisterTests(unittest.IsolatedAsyncioTestCase):
                 browser = AsyncMock()
                 browser.current_url.return_value = PRIVACY_URL
                 browser.navigate.side_effect = [destination]
-                with self.assertLogs("visure.sister") as captured:
+                with patch("visure.salerno_job.sleep"), self.assertLogs("visure.sister") as captured:
                     self.assertIs(await prepare_salerno_job(browser), SisterState.MANUAL_ACTION)
                 self.assertIn("step=4.1", "\n".join(captured.output))
                 self.assertNotIn("private-test-value", "\n".join(captured.output))
