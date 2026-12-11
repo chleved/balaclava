@@ -207,6 +207,23 @@ class PlaywrightBrowser:
         await self.click(f"internal:role={result[0]}[name={name}i]")
         return True
 
+    async def click_link_if_visible(self, label: str, url: str) -> bool:
+        expected_label = json.dumps(label.lower())
+        expected_url = json.dumps(url)
+        matches = await self._evaluate(
+            "() => [...document.querySelectorAll('a[href]')].filter(link => "
+            "link.getClientRects().length > 0 && getComputedStyle(link).visibility === 'visible' && "
+            f"link.innerText.trim().toLowerCase() === {expected_label} && link.href === {expected_url})"
+            ".map(link => link.getAttribute('href'))"
+        )
+        if matches == []:
+            return False
+        if not isinstance(matches, list) or len(matches) != 1 or not isinstance(matches[0], str):
+            raise PlaywrightConnectionError(f"Could not identify a unique {label} link in Chrome.")
+        name = json.dumps(label)
+        await self.click(f"a[href={json.dumps(matches[0])}]:visible >> internal:text={name}i")
+        return True
+
     async def _find_labeled_control(
         self, selector: str, label: str, option: str | None = None
     ) -> dict[str, object] | None:

@@ -105,6 +105,38 @@ class PlaywrightBrowserTests(unittest.IsolatedAsyncioTestCase):
             "target": 'internal:role=button[name="Conferma"i]',
         })
 
+    async def test_link_click_checks_visible_label_and_full_destination(self) -> None:
+        url = "https://sister3.agenziaentrate.gov.it/Servizi/AccessoNewWindow"
+        session = AsyncMock()
+        session.call_tool.side_effect = [
+            CallToolResult(content=[TextContent(type="text", text='### Result\n["AccessoNewWindow"]')]),
+            CallToolResult(content=[]),
+        ]
+        self.assertTrue(await PlaywrightBrowser(session).click_link_if_visible("Accedi", url))
+        lookup = session.call_tool.await_args_list[0].args[1]["function"]
+        self.assertIn("querySelectorAll('a[href]')", lookup)
+        self.assertIn('link.innerText.trim().toLowerCase() === "accedi"', lookup)
+        self.assertIn(f'link.href === "{url}"', lookup)
+        session.call_tool.assert_awaited_with("browser_click", {
+            "target": 'a[href="AccessoNewWindow"]:visible >> internal:text="Accedi"i',
+        })
+
+    async def test_link_click_skips_missing_or_ambiguous_matches(self) -> None:
+        for result in ('[]', '["AccessoNewWindow","AccessoNewWindow"]'):
+            with self.subTest(result=result):
+                session = AsyncMock()
+                session.call_tool.return_value = CallToolResult(
+                    content=[TextContent(type="text", text=f"### Result\n{result}")]
+                )
+                browser = PlaywrightBrowser(session)
+                url = "https://sister3.agenziaentrate.gov.it/Servizi/AccessoNewWindow"
+                if result == '[]':
+                    self.assertFalse(await browser.click_link_if_visible("Accedi", url))
+                else:
+                    with self.assertRaisesRegex(PlaywrightConnectionError, "unique Accedi link"):
+                        await browser.click_link_if_visible("Accedi", url)
+                self.assertEqual(session.call_tool.await_count, 1)
+
     async def test_navigation_and_checks_use_the_browser_page(self) -> None:
         destination = "https://www.geoweb.it/PortaleGeoweb/oops/oopsPage.aspx"
         session = AsyncMock()

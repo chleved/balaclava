@@ -1,4 +1,5 @@
 import logging
+import re
 from enum import Enum, StrEnum
 from typing import Protocol
 from urllib.parse import parse_qs, urlsplit
@@ -7,6 +8,9 @@ logger = logging.getLogger(__name__)
 
 OPEN_SISTER_URL = "https://www.geoweb.it/PortaleGeoweb/Private/apriServizio.aspx?idServizio=1"
 SISTER_SERVICES_URL = "https://sister3.agenziaentrate.gov.it/Servizi/"
+ACTIVE_SESSION_URL = "https://sister3.agenziaentrate.gov.it/Servizi/segnalazione_winid.jsp"
+ACTIVE_SESSION_LINK_URL = "https://sister3.agenziaentrate.gov.it/Servizi/AccessoNewWindow"
+_ACTIVE_SESSION_TEXT = re.compile(r"\bsessione?\s+gi[aà]\s+attiva\b", re.IGNORECASE)
 PRIVACY_URL = "https://sister3.agenziaentrate.gov.it/Servizi/InformativaPrivacy.do"
 VISURE_URL = "https://sister3.agenziaentrate.gov.it/Visure/SceltaServizio.do?tipo=/T/TM/VCVC_"
 REQUEST_DATA_URL = "https://sister3.agenziaentrate.gov.it/Visure/DataRichiesta.do"
@@ -16,6 +20,7 @@ _KNOWN_ROUTES = {
     urlsplit(url).path.casefold().rstrip("/")
     for url in (
         OPEN_SISTER_URL, SISTER_SERVICES_URL, PRIVACY_URL, VISURE_URL, REQUEST_DATA_URL, SALERNO_RETURN_URL,
+        ACTIVE_SESSION_URL, ACTIVE_SESSION_LINK_URL,
     )
 }
 
@@ -26,6 +31,10 @@ class SisterBrowser(Protocol):
     async def current_url(self) -> str: ...
 
     async def click_control_if_visible(self, label: str) -> bool: ...
+
+    async def visible_text(self, pattern: re.Pattern[str]) -> bool: ...
+
+    async def click_link_if_visible(self, label: str, url: str) -> bool: ...
 
     async def select_labeled_option(self, label: str, option: str) -> bool: ...
 
@@ -66,9 +75,31 @@ def _log_destination(url: str) -> str:
     return page.hostname or "<unknown>"
 
 
+async def recover_active_session(browser: SisterBrowser, destination: str) -> str:
+    if not _matches_page(destination, ACTIVE_SESSION_URL):
+        return destination
+
+    warning_visible = await browser.visible_text(_ACTIVE_SESSION_TEXT)
+    logger.info("step=3 phase=sister_active_session check=warning_visible matched=%s", warning_visible)
+    if not warning_visible:
+        raise SisterCheckError("Could not verify Sister's active-session warning.")
+
+    logger.info("step=3 phase=sister_active_session action=click_accedi")
+    clicked = await browser.click_link_if_visible("Accedi", ACTIVE_SESSION_LINK_URL)
+    logger.info("step=3 phase=sister_active_session check=accedi_clicked matched=%s", clicked)
+    if not clicked:
+        raise SisterCheckError("Could not find Sister's active-session Accedi link.")
+
+    destination = await browser.current_url()
+    logger.info("step=3 phase=sister_active_session check=landing destination=%s", _log_destination(destination))
+    if _matches_page(destination, ACTIVE_SESSION_URL):
+        raise SisterCheckError("Sister still shows the active-session warning after clicking Accedi.")
+    return destination
+
+
 async def open_sister_session(browser: SisterBrowser) -> None:
     logger.info("step=3 phase=open_sister action=navigate target=%s", _log_destination(OPEN_SISTER_URL))
-    destination = await browser.navigate(OPEN_SISTER_URL)
+    destination = await recover_active_session(browser, await browser.navigate(OPEN_SISTER_URL))
     at_services = _matches_page(destination, SISTER_SERVICES_URL)
     expected = at_services or _matches_page(destination, PRIVACY_URL) or _matches_page(destination, VISURE_URL)
     logger.info(

@@ -4,6 +4,8 @@ from unittest.mock import AsyncMock, call
 from visure.job_workflow import JobRouteError
 from visure.salerno_job import prepare_salerno_job
 from visure.sister import (
+    ACTIVE_SESSION_LINK_URL,
+    ACTIVE_SESSION_URL,
     OPEN_SISTER_URL,
     PRIVACY_URL,
     REQUEST_DATA_URL,
@@ -73,6 +75,54 @@ class SisterTests(unittest.IsolatedAsyncioTestCase):
             call.navigate(OPEN_SISTER_URL), call.click_control_if_visible("Conferma"),
             call.current_url(),
         ])
+
+    async def test_active_session_clicks_accedi_once_and_continues_verification(self) -> None:
+        browser = AsyncMock()
+        browser.navigate.return_value = ACTIVE_SESSION_URL
+        browser.current_url.side_effect = [SISTER_SERVICES_URL, PRIVACY_URL]
+        browser.visible_text.return_value = True
+        browser.click_link_if_visible.return_value = True
+        browser.click_control_if_visible.return_value = True
+
+        await open_sister_session(browser)
+
+        pattern = browser.visible_text.await_args.args[0]
+        self.assertRegex("Risulta una sessione già attiva su questa postazione.", pattern)
+        self.assertEqual(browser.mock_calls, [
+            call.navigate(OPEN_SISTER_URL), call.visible_text(pattern),
+            call.click_link_if_visible("Accedi", ACTIVE_SESSION_LINK_URL), call.current_url(),
+            call.click_control_if_visible("Conferma"), call.current_url(),
+        ])
+
+    async def test_active_session_stops_for_an_unverified_prompt_or_failed_recovery(self) -> None:
+        for warning, clicked, message in (
+            (False, False, "verify Sister's active-session warning"),
+            (True, False, "find Sister's active-session Accedi link"),
+            (True, True, "still shows the active-session warning"),
+        ):
+            with self.subTest(message=message):
+                browser = AsyncMock()
+                browser.navigate.return_value = ACTIVE_SESSION_URL
+                browser.current_url.return_value = ACTIVE_SESSION_URL
+                browser.visible_text.return_value = warning
+                browser.click_link_if_visible.return_value = clicked
+
+                with self.assertRaisesRegex(SisterCheckError, message):
+                    await open_sister_session(browser)
+
+                self.assertEqual(browser.click_link_if_visible.await_count, int(warning))
+                self.assertEqual(browser.current_url.await_count, int(clicked))
+                browser.click_control_if_visible.assert_not_awaited()
+
+    async def test_active_session_lookalike_host_does_not_trigger_recovery(self) -> None:
+        browser = AsyncMock()
+        browser.navigate.return_value = ACTIVE_SESSION_URL.replace(".gov.it", ".gov.it.example.org")
+
+        with self.assertRaisesRegex(SisterCheckError, "expected Sister page"):
+            await open_sister_session(browser)
+
+        browser.visible_text.assert_not_awaited()
+        browser.click_link_if_visible.assert_not_awaited()
 
     async def test_missing_conferma_goes_directly_to_privacy(self) -> None:
         browser = AsyncMock()
