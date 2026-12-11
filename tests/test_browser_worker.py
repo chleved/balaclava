@@ -4,7 +4,7 @@ import unittest
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 from visure.browser_diagnostics import BrowserTrace
 from visure.browser_worker import BrowserAction, BrowserWorker
@@ -29,6 +29,8 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
                 worker.action = BrowserAction.START_JOB
                 trace = BrowserTrace()
                 browser = AsyncMock()
+                browser.capture_page_html.return_value = "<html><body>Sessione scaduta</body></html>"
+                browser.click_control_if_visible.return_value = True
 
                 async def expired(_):
                     trace.observe_page(SISTER_SERVICES_URL, {"session_expired": True})
@@ -49,6 +51,13 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
                     (worker.project_root / "logs" / "browser-failure.json").read_text(encoding="utf-8")
                 )
                 self.assertEqual(report["reason"], "SisterSessionExpired")
+                self.assertEqual(
+                    (worker.project_root / report["html_file"]).read_text(encoding="utf-8"),
+                    browser.capture_page_html.return_value,
+                )
+                self.assertEqual(browser.mock_calls[:3], [
+                    call.capture_page_html(), call.current_url(), call.click_control_if_visible("Esci"),
+                ])
 
     async def test_sister_expiry_restarts_verification_at_most_once(self) -> None:
         worker = self.create_worker()
@@ -86,12 +95,34 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(ready)
             self.assertTrue(browser.trace.sister_session_expired())
             verify.assert_awaited_once()
+            browser.click_control_if_visible.assert_awaited_once_with("Esci")
 
             worker.action = BrowserAction.VERIFY_LOGIN
             self.assertEqual(await run_action(job_ready=False), ("Login verified", True))
             worker.action = BrowserAction.START_JOB
             self.assertEqual(await run_action(), ("Login verified", True))
             self.assertEqual(verify.await_count, 3)
+
+    async def test_sister_expiry_without_esci_stops_before_verification(self) -> None:
+        worker = self.create_worker()
+        worker.action = BrowserAction.START_JOB
+        trace = BrowserTrace()
+        browser = AsyncMock()
+        browser.click_control_if_visible.return_value = False
+
+        async def expired(_):
+            trace.observe_page(SISTER_SERVICES_URL, {"session_expired": True})
+            return SisterState.MANUAL_ACTION
+
+        with (
+            patch("visure.browser_worker.prepare_salerno_job", side_effect=expired),
+            patch.object(worker, "_verify_login") as verify,
+        ):
+            message, ready = await worker._run_action(browser, trace, True)
+
+        self.assertIn("Esci is unavailable", message)
+        self.assertFalse(ready)
+        verify.assert_not_awaited()
 
     async def test_each_request_starts_at_services_on_one_connection(self) -> None:
         calls = []
@@ -172,6 +203,9 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
                 calls.append((label, value))
                 return True
 
+            async def capture_page_html(self):
+                return "<html><body>Visure prompt</body></html>"
+
         @asynccontextmanager
         async def open_browser(_):
             yield Browser()
@@ -230,6 +264,10 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
                         self.trace.reconnect_on_request = transport_error
                         raise PlaywrightConnectionError("The page failed to load")
 
+                    async def capture_page_html(self):
+                        actions.append("capture_html")
+                        return "<html><body>The page failed to load</body></html>"
+
                 @asynccontextmanager
                 async def open_browser(_):
                     actions.append("connect")
@@ -247,12 +285,16 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
                         status = await asyncio.wait_for(results.get(), 2)
                         self.assertEqual(status, ("The page failed to load", False))
                         await asyncio.sleep(0)
-                        self.assertEqual(actions, ["connect", ("navigate", SERVICES_URL)])
+                        expected_actions = ["connect", ("navigate", SERVICES_URL)]
+                        if not transport_error:
+                            expected_actions.append("capture_html")
+                        self.assertEqual(actions, expected_actions)
                         report = json.loads(
                             (worker.project_root / "logs" / "browser-failure.json").read_text(encoding="utf-8")
                         )
                         self.assertEqual(report["phase"], "geoweb_step_1")
                         self.assertEqual(report["last_action"], "browser_navigate")
+                        self.assertEqual("html_file" in report, not transport_error)
                     finally:
                         task.cancel()
                         with suppress(asyncio.CancelledError):

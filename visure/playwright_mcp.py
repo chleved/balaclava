@@ -113,15 +113,18 @@ class PlaywrightBrowser:
         self.session = session
         self.trace = BrowserTrace()
 
-    async def _call(self, tool: str, arguments: dict[str, object]) -> str:
+    async def _call(
+        self, tool: str, arguments: dict[str, object], *, trace: BrowserTrace | None = None
+    ) -> str:
+        trace = self.trace if trace is None else trace
         started = monotonic()
-        self.trace.action_started(tool)
+        trace.action_started(tool)
         logger.debug("phase=playwright action=%s status=started", tool)
         try:
             result = await self.session.call_tool(tool, arguments)
         except Exception as error:
-            self.trace.action_outcome = "transport_error"
-            self.trace.reconnect_on_request = True
+            trace.action_outcome = "transport_error"
+            trace.reconnect_on_request = True
             logger.warning("phase=playwright action=%s outcome=failed error_type=%s", tool, type(error).__name__)
             raise PlaywrightConnectionError("Playwright disconnected or timed out. Check Chrome and retry.") from error
         logger.info(
@@ -131,24 +134,38 @@ class PlaywrightBrowser:
         response = "\n".join(item.text for item in result.content if isinstance(item, TextContent))
         page = _PAGE_URL.search(response)
         if page:
-            self.trace.observe_page(page[1])
-        self.trace.action_outcome = "failed" if result.isError else "ok"
+            trace.observe_page(page[1])
+        trace.action_outcome = "failed" if result.isError else "ok"
         if result.isError:
             raise PlaywrightConnectionError(f"Playwright action {tool} failed. Check Chrome and retry.")
         return response
 
-    async def _evaluate(self, function: str) -> object:
-        response = await self._call("browser_evaluate", {"function": function})
+    async def _evaluate(self, function: str, *, trace: BrowserTrace | None = None) -> object:
+        trace = self.trace if trace is None else trace
+        response = await self._call("browser_evaluate", {"function": function}, trace=trace)
         _, separator, result = response.partition("### Result\n")
         if not separator:
-            self.trace.action_outcome = "unreadable_result"
+            trace.action_outcome = "unreadable_result"
             raise PlaywrightConnectionError("Playwright did not return a page check result.")
         try:
             value, _ = json.JSONDecoder().raw_decode(result.lstrip())
         except ValueError as error:
-            self.trace.action_outcome = "unreadable_result"
+            trace.action_outcome = "unreadable_result"
             raise PlaywrightConnectionError("Playwright returned an unreadable page check result.") from error
         return value
+
+    async def capture_page_html(self) -> str:
+        html = await self._evaluate(
+            r"""() => {
+                const doctype = document.doctype
+                    ? new XMLSerializer().serializeToString(document.doctype) + '\n' : '';
+                return doctype + document.documentElement.outerHTML;
+            }""",
+            trace=BrowserTrace(),
+        )
+        if not isinstance(html, str) or not html:
+            raise PlaywrightConnectionError("Playwright did not return the page HTML.")
+        return html
 
     async def navigate(self, url: str, *, wait_for_redirect: bool = False) -> str:
         self.trace.set_navigation_target(url)

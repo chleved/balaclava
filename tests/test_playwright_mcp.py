@@ -37,6 +37,21 @@ class ParametersTests(unittest.TestCase):
 
 
 class PlaywrightBrowserTests(unittest.IsolatedAsyncioTestCase):
+    async def test_capturing_page_html_preserves_original_failure_trace(self) -> None:
+        html = "<!DOCTYPE html>\n<html><body>" + "x" * 150_000 + "</body></html>"
+        session = AsyncMock()
+        session.call_tool.return_value = CallToolResult(content=[TextContent(
+            type="text", text=f"### Result\n{json.dumps(html)}",
+        )])
+        browser = PlaywrightBrowser(session)
+        browser.trace.last_action = "browser_click"
+        browser.trace.action_outcome = "failed"
+
+        self.assertEqual(await browser.capture_page_html(), html)
+        self.assertEqual(browser.trace.last_action, "browser_click")
+        self.assertEqual(browser.trace.action_outcome, "failed")
+        self.assertIn("document.documentElement.outerHTML", session.call_tool.await_args.args[1]["function"])
+
     async def test_dropdown_requires_full_label_matching_ignoring_case(self) -> None:
         session = AsyncMock()
         session.call_tool.side_effect = [

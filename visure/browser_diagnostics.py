@@ -1,9 +1,11 @@
+import asyncio
 import json
 import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import Protocol
 from urllib.parse import urlsplit
 
 from .geoweb import HOME_URL, SERVICES_URL
@@ -84,7 +86,45 @@ class BrowserTrace:
         )
 
 
-def save_browser_failure(root: Path, trace: BrowserTrace, reason: str) -> None:
+class FailurePage(Protocol):
+    async def capture_page_html(self) -> str: ...
+
+
+async def capture_browser_failure(root: Path, trace: BrowserTrace, reason: str, browser: FailurePage) -> None:
+    html = None
+    if not trace.reconnect_on_request:
+        try:
+            html = await asyncio.wait_for(browser.capture_page_html(), timeout=10)
+        except Exception as error:
+            logger.warning("phase=diagnostics check=page_html outcome=capture_failed error_type=%s", type(error).__name__)
+    save_browser_failure(root, trace, reason, html=html)
+
+
+def _save_failure_html(root: Path, html: str) -> str | None:
+    folder = root / "logs" / "browser-failures"
+    temporary_path = None
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="", dir=folder, prefix="page-", suffix=".tmp", delete=False
+        ) as file:
+            temporary_path = Path(file.name)
+            file.write(html)
+        path = temporary_path.with_suffix(".html")
+        temporary_path.replace(path)
+        return path.relative_to(root).as_posix()
+    except (OSError, UnicodeError) as error:
+        logger.warning("phase=diagnostics check=page_html outcome=write_failed error_type=%s", type(error).__name__)
+        return None
+    finally:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError as error:
+                logger.warning("phase=diagnostics check=page_html outcome=cleanup_failed error_type=%s", type(error).__name__)
+
+
+def save_browser_failure(root: Path, trace: BrowserTrace, reason: str, *, html: str | None = None) -> None:
     path = root / "logs" / "browser-failure.json"
     report = {
         "recorded_at": datetime.now(UTC).isoformat(),
@@ -96,6 +136,10 @@ def save_browser_failure(root: Path, trace: BrowserTrace, reason: str) -> None:
         "last_observed_page": trace.last_observed_page,
         "last_observed_checks": trace.page_checks,
     }
+    if isinstance(html, str) and html:
+        html_file = _save_failure_html(root, html)
+        if html_file is not None:
+            report["html_file"] = html_file
     temporary_path = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

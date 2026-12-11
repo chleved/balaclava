@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
 
-from .browser_diagnostics import BrowserTrace, save_browser_failure
+from .browser_diagnostics import BrowserTrace, capture_browser_failure, save_browser_failure
 from .geoweb import (
     AUTHENTICATED_SELECTOR,
     GeowebCheckError,
@@ -92,7 +92,7 @@ class BrowserWorker(QThread):
         if state is SisterState.MANUAL_ACTION:
             trace.phase = "sister_step_4_1"
             if not trace.sister_session_expired():
-                save_browser_failure(self.project_root, trace, "ManualSisterAction")
+                await capture_browser_failure(self.project_root, trace, "ManualSisterAction", browser)
             return _MANUAL_VISURE, False
 
         trace.phase = "salerno_entry"
@@ -114,12 +114,21 @@ class BrowserWorker(QThread):
                     self._sister_expiry_recovery_used = False
                 return result
 
-        save_browser_failure(self.project_root, trace, "SisterSessionExpired")
+        await capture_browser_failure(self.project_root, trace, "SisterSessionExpired", browser)
         if self._sister_expiry_recovery_used:
             logger.warning("phase=%s check=sister_session_expired outcome=recovery_limit_reached", trace.phase)
             return "Sister session expired again. Check Chrome, then click Verify Log In to continue.", False
 
         self._sister_expiry_recovery_used = True
+        await browser.current_url()
+        if not trace.sister_session_expired():
+            return "The Sister page changed. Check Chrome, then click Verify Log In to continue.", False
+        logger.info("phase=%s check=sister_session_expired action=click_esci", trace.phase)
+        clicked = await browser.click_control_if_visible("Esci")
+        logger.info("phase=%s check=sister_esci matched=%s", trace.phase, clicked)
+        if not clicked:
+            return "Sister session expired and Esci is unavailable. Check Chrome, then click Verify Log In.", False
+
         logger.info("phase=%s check=sister_session_expired action=verify_login_again", trace.phase)
         self.status.emit("Sister session expired. Running Verify Log In again")
         return await self._verify_login(browser, trace)
@@ -151,7 +160,7 @@ class BrowserWorker(QThread):
                                 job_ready = False
                                 reason = type(error).__name__
                                 logger.warning("phase=%s outcome=failed error_type=%s", trace.phase, reason)
-                                save_browser_failure(self.project_root, trace, reason)
+                                await capture_browser_failure(self.project_root, trace, reason, browser)
                                 message = (
                                     str(error)
                                     if isinstance(error, (

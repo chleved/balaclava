@@ -2,8 +2,9 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import AsyncMock
 
-from visure.browser_diagnostics import BrowserTrace, save_browser_failure
+from visure.browser_diagnostics import BrowserTrace, capture_browser_failure, save_browser_failure
 from visure.sister import SISTER_SERVICES_URL
 
 
@@ -55,3 +56,39 @@ class BrowserFailureReportTest(unittest.TestCase):
             with self.assertLogs("visure.browser_diagnostics", level="WARNING") as captured:
                 save_browser_failure(root, BrowserTrace(), "TestFailure")
         self.assertIn("outcome=write_failed", "\n".join(captured.output))
+
+
+class BrowserFailureCaptureTest(unittest.IsolatedAsyncioTestCase):
+    async def test_report_links_each_complete_html_capture(self) -> None:
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            browser = AsyncMock()
+            trace = BrowserTrace(phase="sister_step_5")
+            first = "<!DOCTYPE html>\n<html><body>Sessione già attiva</body></html>"
+            second = "<html><body>" + "x" * 150_000 + "</body></html>"
+            browser.capture_page_html.side_effect = [first, second]
+            report_path = root / "logs" / "browser-failure.json"
+
+            await capture_browser_failure(root, trace, "FirstFailure", browser)
+            first_report = json.loads(report_path.read_text(encoding="utf-8"))
+            await capture_browser_failure(root, trace, "SecondFailure", browser)
+            second_report = json.loads(report_path.read_text(encoding="utf-8"))
+
+            self.assertNotEqual(first_report["html_file"], second_report["html_file"])
+            self.assertEqual((root / first_report["html_file"]).read_bytes(), first.encode())
+            self.assertEqual((root / second_report["html_file"]).read_bytes(), second.encode())
+            self.assertNotIn("Sessione", json.dumps(first_report))
+
+    async def test_failed_or_disconnected_capture_still_saves_the_report(self) -> None:
+        for disconnected in (False, True):
+            with self.subTest(disconnected=disconnected), TemporaryDirectory() as folder:
+                root = Path(folder)
+                browser = AsyncMock()
+                browser.capture_page_html.side_effect = ConnectionError("page unavailable")
+                trace = BrowserTrace(phase="sister_step_5", reconnect_on_request=disconnected)
+                await capture_browser_failure(root, trace, "SisterCheckError", browser)
+
+                report = json.loads((root / "logs" / "browser-failure.json").read_text(encoding="utf-8"))
+                self.assertEqual(report["phase"], "sister_step_5")
+                self.assertNotIn("html_file", report)
+                self.assertEqual(browser.capture_page_html.await_count, int(not disconnected))
