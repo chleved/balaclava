@@ -212,7 +212,7 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls, [
             SERVICES_URL, OPEN_SISTER_URL, "Conferma", VISURE_ENTRY_URL,
             SERVICES_URL, OPEN_SISTER_URL, "Conferma", VISURE_ENTRY_URL,
-            ("Ufficio provinciale di:", "SALERNO"), "Applica", SALERNO_RETURN_URL,
+            ("Ufficio provinciale di:", "SALERNO Territorio"), "Applica", SALERNO_RETURN_URL,
             ("Comune", "BUCCINO"), ("Foglio", "3"), ("Particella", "24"), "Visura",
         ])
 

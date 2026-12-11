@@ -17,6 +17,7 @@ VISURE_URL = "https://sister3.agenziaentrate.gov.it/Visure/SceltaServizio.do?tip
 REQUEST_DATA_URL = "https://sister3.agenziaentrate.gov.it/Visure/DataRichiesta.do"
 SALERNO_RETURN_URL = "https://sister3.agenziaentrate.gov.it/Visure/SceltaLink.do?lista=IMM&codUfficio=FE"
 PROVINCE_LABEL = "Ufficio provinciale di:"
+PROVINCE_SELECTOR = 'select[name="listacom"]'
 _KNOWN_ROUTES = {
     urlsplit(url).path.casefold().rstrip("/")
     for url in (
@@ -34,6 +35,8 @@ class SisterBrowser(Protocol):
     async def click_control_if_visible(self, label: str) -> bool: ...
 
     async def visible_text(self, pattern: re.Pattern[str]) -> bool: ...
+
+    async def visible_selector(self, selector: str) -> bool: ...
 
     async def click_link_if_visible(self, label: str, url: str) -> bool: ...
 
@@ -174,9 +177,28 @@ async def open_visure_service(browser: SisterBrowser) -> SisterState:
     return SisterState.MANUAL_ACTION
 
 
+async def confirm_visure_reading(browser: SisterBrowser, destination: str) -> str:
+    if not _matches_page(destination, VISURE_ENTRY_URL):
+        return destination
+
+    logger.info("step=4.1 phase=visure_access action=check_conferma_lettura")
+    clicked = await browser.click_link_if_visible("Conferma Lettura", VISURE_URL)
+    if clicked:
+        destination = await browser.current_url()
+    dropdown_visible = _is_visure_selection(destination) and await browser.visible_selector(PROVINCE_SELECTOR)
+    logger.info(
+        "step=4.1 phase=visure_access check=provincial_dropdown clicked=%s matched=%s destination=%s",
+        clicked, dropdown_visible, _log_destination(destination),
+    )
+    if not dropdown_visible:
+        raise SisterCheckError("Sister did not show the provincial dropdown. Check the Visure prompt in Chrome.")
+    return destination
+
+
 async def apply_provincial_office(browser: SisterBrowser, province: str) -> None:
     phase = "provincial_office"
     destination = await browser.current_url()
+    destination = await confirm_visure_reading(browser, destination)
     at_visure = _is_visure_selection(destination)
     logger.info(
         "step=5 phase=%s check=visure_destination matched=%s destination=%s",
@@ -185,9 +207,12 @@ async def apply_provincial_office(browser: SisterBrowser, province: str) -> None
     if not at_visure:
         raise SisterCheckError("Sister is not on the Visure service selection page.")
 
-    option = f"{province} Territorio" if _matches_page(destination, VISURE_ENTRY_URL) else province
+    option = f"{province} Territorio"
     logger.info("step=5 phase=%s action=select_office option=%s", phase, option)
     selected = await browser.select_labeled_option(PROVINCE_LABEL, option)
+    if not selected:
+        logger.info("step=5 phase=%s action=select_office option=%s", phase, province)
+        selected = await browser.select_labeled_option(PROVINCE_LABEL, province)
     logger.info("step=5 phase=%s check=office_selected matched=%s", phase, selected)
     if not selected:
         raise SisterCheckError(f"Could not verify {province} in the provincial office dropdown.")

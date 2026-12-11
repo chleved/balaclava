@@ -8,6 +8,7 @@ from visure.sister import (
     ACTIVE_SESSION_URL,
     OPEN_SISTER_URL,
     PRIVACY_URL,
+    PROVINCE_SELECTOR,
     REQUEST_DATA_URL,
     SALERNO_RETURN_URL,
     SISTER_SERVICES_URL,
@@ -37,7 +38,7 @@ class SisterTests(unittest.IsolatedAsyncioTestCase):
         pause.assert_awaited_once()
         self.assertEqual(browser.mock_calls, [
             call.current_url(), call.navigate(VISURE_ENTRY_URL), call.current_url(),
-            call.select_labeled_option("Ufficio provinciale di:", "SALERNO"),
+            call.select_labeled_option("Ufficio provinciale di:", "SALERNO Territorio"),
             call.click_control_if_visible("Applica"), call.current_url(),
             call.navigate(SALERNO_RETURN_URL),
         ])
@@ -54,6 +55,8 @@ class SisterTests(unittest.IsolatedAsyncioTestCase):
         browser = AsyncMock()
         browser.current_url.side_effect = [PRIVACY_URL, VISURE_ENTRY_URL, REQUEST_DATA_URL]
         browser.navigate.side_effect = [VISURE_ENTRY_URL, SALERNO_RETURN_URL]
+        browser.click_link_if_visible.return_value = False
+        browser.visible_selector.return_value = True
         browser.select_labeled_option.return_value = True
         browser.click_control_if_visible.return_value = True
 
@@ -62,6 +65,38 @@ class SisterTests(unittest.IsolatedAsyncioTestCase):
 
         browser.select_labeled_option.assert_awaited_once_with("Ufficio provinciale di:", "SALERNO Territorio")
         browser.click_control_if_visible.assert_awaited_once_with("Applica")
+
+    async def test_confirmation_link_opens_the_dropdown_before_selecting_salerno(self) -> None:
+        browser = AsyncMock()
+        browser.current_url.side_effect = [VISURE_ENTRY_URL, VISURE_ENTRY_URL, VISURE_URL, REQUEST_DATA_URL]
+        browser.navigate.return_value = SALERNO_RETURN_URL
+        browser.click_link_if_visible.return_value = True
+        browser.visible_selector.return_value = True
+        browser.select_labeled_option.return_value = True
+        browser.click_control_if_visible.return_value = True
+
+        self.assertIs(await prepare_salerno_job(browser), SisterState.READY)
+        self.assertEqual(browser.mock_calls, [
+            call.current_url(), call.current_url(),
+            call.click_link_if_visible("Conferma Lettura", VISURE_URL), call.current_url(),
+            call.visible_selector(PROVINCE_SELECTOR),
+            call.select_labeled_option("Ufficio provinciale di:", "SALERNO Territorio"),
+            call.click_control_if_visible("Applica"), call.current_url(),
+            call.navigate(SALERNO_RETURN_URL),
+        ])
+
+    async def test_confirmation_with_no_dropdown_stops_before_selecting_salerno(self) -> None:
+        browser = AsyncMock()
+        browser.current_url.return_value = VISURE_ENTRY_URL
+        browser.click_link_if_visible.return_value = True
+        browser.visible_selector.return_value = False
+
+        with self.assertRaisesRegex(SisterCheckError, "did not show the provincial dropdown"):
+            await apply_provincial_office(browser, "SALERNO")
+
+        browser.click_link_if_visible.assert_awaited_once_with("Conferma Lettura", VISURE_URL)
+        browser.select_labeled_option.assert_not_awaited()
+        browser.click_control_if_visible.assert_not_awaited()
 
     async def test_phase_five_checks_start_page_button_and_exact_destination_host(self) -> None:
         cases = (
