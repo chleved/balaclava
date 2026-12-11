@@ -14,9 +14,11 @@ from .sister import (
     identify_job_checkpoint,
     open_salerno_return_page,
     open_visure_service,
+    verify_provincial_office,
 )
 
 logger = logging.getLogger(__name__)
+SALERNO_PROVINCE = "SALERNO"
 
 
 class SalernoBrowser(SisterBrowser, Protocol):
@@ -53,7 +55,7 @@ async def _prepare_from_privacy(browser: SisterBrowser) -> SisterState:
 
 
 async def _prepare_from_service_selection(browser: SisterBrowser) -> SisterState:
-    await apply_provincial_office(browser, "SALERNO")
+    await apply_provincial_office(browser, SALERNO_PROVINCE)
     await open_salerno_return_page(browser)
     return SisterState.READY
 
@@ -66,6 +68,7 @@ async def submit_salerno_entry(browser: SalernoBrowser, entry: SalernoEntry) -> 
     checkpoint = await identify_job_checkpoint(browser)
     if checkpoint is not SisterCheckpoint.SALERNO_RETURN:
         raise SisterCheckError("Sister is not on the property links page.")
+    await verify_provincial_office(browser, SALERNO_PROVINCE)
 
     logger.info("phase=salerno_entry action=select_comune")
     selected = await browser.select_labeled_option("Comune", entry.comune)

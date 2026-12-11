@@ -185,8 +185,8 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
                     SALERNO_RETURN_URL: SALERNO_RETURN_URL,
                 }.get(calls[-1], SERVICES_URL)
 
-            async def visible_text(self, pattern):
-                return False
+            async def visible_text(self, pattern, *, selector="body"):
+                return selector == "h1" and bool(pattern.fullmatch("Ufficio provinciale di: SALERNO Territorio"))
 
             async def has_selector(self, selector):
                 return True

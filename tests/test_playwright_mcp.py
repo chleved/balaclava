@@ -80,6 +80,24 @@ class PlaywrightBrowserTests(unittest.IsolatedAsyncioTestCase):
             "browser_type", {"target": "#foglio", "text": "03", "submit": False},
         ))
 
+    async def test_fill_input_uses_the_preceding_for_label_to_disambiguate_fields(self) -> None:
+        target = 'input[name="particella1"]'
+        session = AsyncMock()
+        session.call_tool.side_effect = [
+            CallToolResult(content=[TextContent(
+                type="text", text="### Result\n" + json.dumps({"target": target}),
+            )]),
+            CallToolResult(content=[]),
+            CallToolResult(content=[TextContent(type="text", text="### Result\ntrue")]),
+        ]
+        self.assertTrue(await PlaywrightBrowser(session).fill_labeled_input("Particella", "24"))
+        match_script = session.call_tool.await_args_list[0].args[1]["function"]
+        self.assertIn("previous.querySelectorAll('label[for]')", match_script)
+        self.assertIn("label.htmlFor === control.name", match_script)
+        self.assertEqual(session.call_tool.await_args_list[1].args, (
+            "browser_type", {"target": target, "text": "24", "submit": False},
+        ))
+
     async def test_select_option_uses_the_value_for_the_matching_label(self) -> None:
         session = AsyncMock()
         session.call_tool.side_effect = [

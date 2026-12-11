@@ -198,11 +198,13 @@ class PlaywrightBrowser:
         self.trace.observe_page(url, checks if isinstance(checks, dict) else None)
         return url
 
-    async def visible_text(self, pattern: re.Pattern[str]) -> bool:
+    async def visible_text(self, pattern: re.Pattern[str], *, selector: str = "body") -> bool:
         expression = json.dumps(pattern.pattern)
         flags = "i" if pattern.flags & re.IGNORECASE else ""
         result = await self._evaluate(
-            f"() => new RegExp({expression}, {json.dumps(flags)}).test(document.body?.innerText ?? '')"
+            f"() => [...document.querySelectorAll({json.dumps(selector)})].some(element => "
+            "element.getClientRects().length > 0 && getComputedStyle(element).visibility === 'visible' && "
+            f"new RegExp({expression}, {json.dumps(flags)}).test(element.innerText ?? ''))"
         )
         return result is True
 
@@ -277,8 +279,16 @@ class PlaywrightBrowser:
                     const earlier = [...cell.parentElement.cells].slice(0, cell.cellIndex);
                     const previous = earlier.reverse().find(cell =>
                         normalize(cell.innerText) || cell.querySelector('input, select, textarea'));
-                    if (previous && !previous.querySelector('input, select, textarea'))
-                        labels.push(previous.innerText);
+                    if (previous && !previous.querySelector('input, select, textarea')) {{
+                        const precedingLabels = [...previous.querySelectorAll('label[for]')];
+                        if (precedingLabels.length) {{
+                            labels.push(...precedingLabels.filter(label =>
+                                label.control ? label.control === control : label.htmlFor === control.name
+                            ).map(label => label.textContent));
+                        }} else {{
+                            labels.push(previous.innerText);
+                        }}
+                    }}
                 }}
                 return labels.some(label => normalize(label).replace(/\s*:$/, '') === {expected_label});
             }};

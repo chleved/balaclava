@@ -34,7 +34,7 @@ class SisterBrowser(Protocol):
 
     async def click_control_if_visible(self, label: str) -> bool: ...
 
-    async def visible_text(self, pattern: re.Pattern[str]) -> bool: ...
+    async def visible_text(self, pattern: re.Pattern[str], *, selector: str = "body") -> bool: ...
 
     async def visible_selector(self, selector: str) -> bool: ...
 
@@ -245,3 +245,13 @@ async def open_salerno_return_page(browser: SisterBrowser) -> None:
     )
     if not matched:
         raise SisterCheckError("Sister did not open the expected property links page.")
+
+
+async def verify_provincial_office(browser: SisterBrowser, province: str) -> None:
+    office_heading = re.compile(
+        rf"^\s*Ufficio\s+provinciale\s+di:\s*{re.escape(province)}(?:\s+Territorio)?\s*$", re.IGNORECASE
+    )
+    matched = await browser.visible_text(office_heading, selector="h1")
+    logger.info("phase=salerno_entry check=provincial_office_heading office=%s matched=%s", province, matched)
+    if not matched:
+        raise SisterCheckError(f"Sister's provincial office heading does not match {province}. Check Chrome.")
