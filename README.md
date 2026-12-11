@@ -2,6 +2,8 @@
 
 Visure is a PySide6 desktop app for Salerno cadastral searches in Sister. It validates a Classamento workbook, queues land parcels, and writes verified PDF results into an Excel copy. The status bar shows browser progress and OCR model availability. Automatic PDF saving is pending verification.
 
+See [Remaining work](NEXT_STEPS.md) for the open implementation and live verification tasks.
+
 ## Set up and run on Windows
 
 Use 64-bit Windows, Chrome with the Playwright extension in your Geoweb profile, and a Geoweb account. From the project directory, run the setup script once, then start Visure. Setup installs Python 3.12.10, the Microsoft Visual C++ runtime, and Node.js when needed. It prepares Playwright MCP and installs the Python dependencies in `.venv`. Windows may prompt for permission to install the Visual C++ runtime.
