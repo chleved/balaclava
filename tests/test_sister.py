@@ -72,7 +72,7 @@ class SisterTests(unittest.IsolatedAsyncioTestCase):
 
         await open_sister_session(browser)
         self.assertEqual(browser.mock_calls, [
-            call.navigate(OPEN_SISTER_URL), call.click_control_if_visible("Conferma"),
+            call.navigate(OPEN_SISTER_URL, wait_for_redirect=True), call.click_control_if_visible("Conferma"),
             call.current_url(),
         ])
 
@@ -89,7 +89,7 @@ class SisterTests(unittest.IsolatedAsyncioTestCase):
         pattern = browser.visible_text.await_args.args[0]
         self.assertRegex("Risulta una sessione già attiva su questa postazione.", pattern)
         self.assertEqual(browser.mock_calls, [
-            call.navigate(OPEN_SISTER_URL), call.visible_text(pattern),
+            call.navigate(OPEN_SISTER_URL, wait_for_redirect=True), call.visible_text(pattern),
             call.click_link_if_visible("Accedi", ACTIVE_SESSION_LINK_URL), call.current_url(),
             call.click_control_if_visible("Conferma"), call.current_url(),
         ])
@@ -131,7 +131,7 @@ class SisterTests(unittest.IsolatedAsyncioTestCase):
 
         await open_sister_session(browser)
         self.assertEqual(browser.mock_calls, [
-            call.navigate(OPEN_SISTER_URL), call.click_control_if_visible("Conferma"),
+            call.navigate(OPEN_SISTER_URL, wait_for_redirect=True), call.click_control_if_visible("Conferma"),
             call.navigate(PRIVACY_URL),
         ])
 
@@ -141,7 +141,7 @@ class SisterTests(unittest.IsolatedAsyncioTestCase):
                 browser = AsyncMock()
                 browser.navigate.return_value = destination
                 await open_sister_session(browser)
-                self.assertEqual(browser.mock_calls, [call.navigate(OPEN_SISTER_URL)])
+                self.assertEqual(browser.mock_calls, [call.navigate(OPEN_SISTER_URL, wait_for_redirect=True)])
 
     async def test_salerno_setup_skips_navigation_when_already_on_service_selection(self) -> None:
         browser = AsyncMock()

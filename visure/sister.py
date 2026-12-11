@@ -26,7 +26,7 @@ _KNOWN_ROUTES = {
 
 
 class SisterBrowser(Protocol):
-    async def navigate(self, url: str) -> str: ...
+    async def navigate(self, url: str, *, wait_for_redirect: bool = False) -> str: ...
 
     async def current_url(self) -> str: ...
 
@@ -99,7 +99,8 @@ async def recover_active_session(browser: SisterBrowser, destination: str) -> st
 
 async def open_sister_session(browser: SisterBrowser) -> None:
     logger.info("step=3 phase=open_sister action=navigate target=%s", _log_destination(OPEN_SISTER_URL))
-    destination = await recover_active_session(browser, await browser.navigate(OPEN_SISTER_URL))
+    destination = await browser.navigate(OPEN_SISTER_URL, wait_for_redirect=True)
+    destination = await recover_active_session(browser, destination)
     at_services = _matches_page(destination, SISTER_SERVICES_URL)
     expected = at_services or _matches_page(destination, PRIVACY_URL) or _matches_page(destination, VISURE_URL)
     logger.info(

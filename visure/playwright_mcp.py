@@ -9,6 +9,7 @@ from datetime import timedelta
 from pathlib import Path
 from time import monotonic
 from typing import AsyncIterator
+from urllib.parse import urlsplit
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -149,9 +150,26 @@ class PlaywrightBrowser:
             raise PlaywrightConnectionError("Playwright returned an unreadable page check result.") from error
         return value
 
-    async def navigate(self, url: str) -> str:
+    async def navigate(self, url: str, *, wait_for_redirect: bool = False) -> str:
         self.trace.set_navigation_target(url)
         await self._call("browser_navigate", {"url": url})
+        if not wait_for_redirect:
+            return await self.current_url()
+
+        source_host = urlsplit(url).hostname
+        for attempt in range(1, 3):
+            try:
+                destination = await self.current_url()
+            except PlaywrightConnectionError:
+                if self.trace.action_outcome != "failed":
+                    raise
+                outcome = "page_read_failed"
+            else:
+                if urlsplit(destination).hostname != source_host:
+                    return destination
+                outcome = "still_on_source_host"
+            logger.info("phase=playwright check=redirect attempt=%d outcome=%s", attempt, outcome)
+            await asyncio.sleep(0.25)
         return await self.current_url()
 
     async def current_url(self) -> str:

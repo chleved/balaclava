@@ -110,7 +110,7 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
         calls = []
 
         class Browser:
-            async def navigate(self, url):
+            async def navigate(self, url, *, wait_for_redirect=False):
                 calls.append(url)
                 if url == OPEN_SISTER_URL:
                     return SISTER_SERVICES_URL

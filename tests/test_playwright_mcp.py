@@ -1,3 +1,4 @@
+import json
 import re
 import unittest
 from pathlib import Path
@@ -12,6 +13,7 @@ from visure.playwright_mcp import (
     PlaywrightConnectionError,
     server_parameters,
 )
+from visure.sister import ACTIVE_SESSION_URL, OPEN_SISTER_URL
 
 
 class ParametersTests(unittest.TestCase):
@@ -154,6 +156,40 @@ class PlaywrightBrowserTests(unittest.IsolatedAsyncioTestCase):
             [call.args[0] for call in session.call_tool.await_args_list],
             ["browser_navigate", "browser_evaluate", "browser_evaluate"],
         )
+
+    async def test_sister_redirect_retries_only_the_page_read(self) -> None:
+        def page(url: str) -> CallToolResult:
+            return CallToolResult(content=[TextContent(
+                type="text", text="### Result\n" + json.dumps({"url": url}),
+            )])
+
+        session = AsyncMock()
+        session.call_tool.side_effect = [
+            CallToolResult(content=[]),
+            CallToolResult(isError=True, content=[]),
+            page(OPEN_SISTER_URL),
+            page(ACTIVE_SESSION_URL),
+        ]
+        with patch("visure.playwright_mcp.asyncio.sleep", new_callable=AsyncMock) as pause:
+            result = await PlaywrightBrowser(session).navigate(OPEN_SISTER_URL, wait_for_redirect=True)
+
+        self.assertEqual(result, ACTIVE_SESSION_URL)
+        self.assertEqual(pause.await_count, 2)
+        self.assertEqual(
+            [call.args[0] for call in session.call_tool.await_args_list],
+            ["browser_navigate", "browser_evaluate", "browser_evaluate", "browser_evaluate"],
+        )
+
+    async def test_sister_redirect_stops_after_repeated_page_read_failures(self) -> None:
+        session = AsyncMock()
+        failure = CallToolResult(isError=True, content=[])
+        session.call_tool.side_effect = [CallToolResult(content=[]), failure, failure, failure]
+        with patch("visure.playwright_mcp.asyncio.sleep", new_callable=AsyncMock) as pause:
+            with self.assertRaisesRegex(PlaywrightConnectionError, "browser_evaluate"):
+                await PlaywrightBrowser(session).navigate(OPEN_SISTER_URL, wait_for_redirect=True)
+
+        self.assertEqual(pause.await_count, 2)
+        self.assertEqual(session.call_tool.await_count, 4)
 
     async def test_failure_logs_the_action_without_the_tool_response(self) -> None:
         session = AsyncMock()
