@@ -9,7 +9,8 @@ from urllib.parse import urlsplit
 from .geoweb import HOME_URL, SERVICES_URL
 from .sister import (
     ACTIVE_SESSION_LINK_URL, ACTIVE_SESSION_URL,
-    OPEN_SISTER_URL, PRIVACY_URL, REQUEST_DATA_URL, SALERNO_RETURN_URL, SISTER_SERVICES_URL, VISURE_URL,
+    OPEN_SISTER_URL, PRIVACY_URL, REQUEST_DATA_URL, SALERNO_RETURN_URL, SISTER_SERVICES_URL,
+    VISURE_ENTRY_URL, VISURE_URL,
 )
 
 logger = logging.getLogger(__name__)
@@ -20,7 +21,7 @@ _KNOWN_PAGES = {
         HOME_URL, SERVICES_URL, OPEN_SISTER_URL, PRIVACY_URL, REQUEST_DATA_URL, SISTER_SERVICES_URL,
         VISURE_URL, SALERNO_RETURN_URL, "https://www.geoweb.it/PortaleGeoweb/oops/oopsPage.aspx",
         "https://www.geoweb.it/PortaleGeoweb/public/index.aspx",
-        ACTIVE_SESSION_URL, ACTIVE_SESSION_LINK_URL,
+        ACTIVE_SESSION_URL, ACTIVE_SESSION_LINK_URL, VISURE_ENTRY_URL,
     )
     if (page := urlsplit(url)).hostname
 }

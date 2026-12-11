@@ -12,7 +12,7 @@ from visure.geoweb import HOME_URL, LOGIN_BUTTON, LOGIN_DIALOG, SERVICES_URL
 from visure.playwright_mcp import PlaywrightConnectionError
 from visure.sister import (
     OPEN_SISTER_URL, PRIVACY_URL, REQUEST_DATA_URL, SALERNO_RETURN_URL, SISTER_SERVICES_URL, VISURE_URL,
-    SisterCheckError, SisterState,
+    VISURE_ENTRY_URL, SisterCheckError, SisterState,
 )
 
 
@@ -144,13 +144,13 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
                 calls.append(url)
                 if url == OPEN_SISTER_URL:
                     return SISTER_SERVICES_URL
-                if url == VISURE_URL and calls.count(VISURE_URL) == 1:
-                    return SISTER_SERVICES_URL
+                if url == VISURE_ENTRY_URL:
+                    return SISTER_SERVICES_URL if calls.count(VISURE_ENTRY_URL) == 1 else VISURE_URL
                 return url
 
             async def current_url(self):
                 return {
-                    "Conferma": PRIVACY_URL, VISURE_URL: VISURE_URL, "Applica": REQUEST_DATA_URL,
+                    "Conferma": PRIVACY_URL, VISURE_ENTRY_URL: VISURE_URL, "Applica": REQUEST_DATA_URL,
                     SALERNO_RETURN_URL: SALERNO_RETURN_URL,
                 }.get(calls[-1], SERVICES_URL)
 
@@ -210,8 +210,8 @@ class UsingTheSameChromeTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(prepared[1])
         self.assertIn("Verify Log In before starting a job", duplicate[0])
         self.assertEqual(calls, [
-            SERVICES_URL, OPEN_SISTER_URL, "Conferma", VISURE_URL,
-            SERVICES_URL, OPEN_SISTER_URL, "Conferma", VISURE_URL,
+            SERVICES_URL, OPEN_SISTER_URL, "Conferma", VISURE_ENTRY_URL,
+            SERVICES_URL, OPEN_SISTER_URL, "Conferma", VISURE_ENTRY_URL,
             ("Ufficio provinciale di:", "SALERNO"), "Applica", SALERNO_RETURN_URL,
             ("Comune", "BUCCINO"), ("Foglio", "3"), ("Particella", "24"), "Visura",
         ])

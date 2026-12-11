@@ -11,6 +11,7 @@ from visure.sister import (
     REQUEST_DATA_URL,
     SALERNO_RETURN_URL,
     SISTER_SERVICES_URL,
+    VISURE_ENTRY_URL,
     VISURE_URL,
     SisterCheckError,
     SisterState,
@@ -35,7 +36,7 @@ class SisterTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(await prepare_salerno_job(browser), SisterState.READY)
         pause.assert_awaited_once()
         self.assertEqual(browser.mock_calls, [
-            call.current_url(), call.navigate(VISURE_URL), call.current_url(),
+            call.current_url(), call.navigate(VISURE_ENTRY_URL), call.current_url(),
             call.select_labeled_option("Ufficio provinciale di:", "SALERNO"),
             call.click_control_if_visible("Applica"), call.current_url(),
             call.navigate(SALERNO_RETURN_URL),
@@ -48,6 +49,19 @@ class SisterTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(SisterCheckError, "Could not verify SALERNO"):
             await apply_provincial_office(browser, "SALERNO")
         browser.click_control_if_visible.assert_not_awaited()
+
+    async def test_informativa_can_serve_the_provincial_dropdown_directly(self) -> None:
+        browser = AsyncMock()
+        browser.current_url.side_effect = [PRIVACY_URL, VISURE_ENTRY_URL, REQUEST_DATA_URL]
+        browser.navigate.side_effect = [VISURE_ENTRY_URL, SALERNO_RETURN_URL]
+        browser.select_labeled_option.return_value = True
+        browser.click_control_if_visible.return_value = True
+
+        with patch("visure.salerno_job.sleep"):
+            self.assertIs(await prepare_salerno_job(browser), SisterState.READY)
+
+        browser.select_labeled_option.assert_awaited_once_with("Ufficio provinciale di:", "SALERNO Territorio")
+        browser.click_control_if_visible.assert_awaited_once_with("Applica")
 
     async def test_phase_five_checks_start_page_button_and_exact_destination_host(self) -> None:
         cases = (
@@ -227,5 +241,5 @@ class SisterTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("step=4.1", "\n".join(captured.output))
                 self.assertNotIn("private-test-value", "\n".join(captured.output))
                 self.assertEqual(browser.mock_calls, [
-                    call.current_url(), call.navigate(VISURE_URL),
+                    call.current_url(), call.navigate(VISURE_ENTRY_URL),
                 ])

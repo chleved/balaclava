@@ -12,6 +12,7 @@ ACTIVE_SESSION_URL = "https://sister3.agenziaentrate.gov.it/Servizi/segnalazione
 ACTIVE_SESSION_LINK_URL = "https://sister3.agenziaentrate.gov.it/Servizi/AccessoNewWindow"
 _ACTIVE_SESSION_TEXT = re.compile(r"\bsessione?\s+gi[aà]\s+attiva\b", re.IGNORECASE)
 PRIVACY_URL = "https://sister3.agenziaentrate.gov.it/Servizi/InformativaPrivacy.do"
+VISURE_ENTRY_URL = "https://sister3.agenziaentrate.gov.it/Visure/Informativa.do?tipo=/T/TM/VCVC_"
 VISURE_URL = "https://sister3.agenziaentrate.gov.it/Visure/SceltaServizio.do?tipo=/T/TM/VCVC_"
 REQUEST_DATA_URL = "https://sister3.agenziaentrate.gov.it/Visure/DataRichiesta.do"
 SALERNO_RETURN_URL = "https://sister3.agenziaentrate.gov.it/Visure/SceltaLink.do?lista=IMM&codUfficio=FE"
@@ -20,7 +21,7 @@ _KNOWN_ROUTES = {
     urlsplit(url).path.casefold().rstrip("/")
     for url in (
         OPEN_SISTER_URL, SISTER_SERVICES_URL, PRIVACY_URL, VISURE_URL, REQUEST_DATA_URL, SALERNO_RETURN_URL,
-        ACTIVE_SESSION_URL, ACTIVE_SESSION_LINK_URL,
+        ACTIVE_SESSION_URL, ACTIVE_SESSION_LINK_URL, VISURE_ENTRY_URL,
     )
 }
 
@@ -75,6 +76,10 @@ def _log_destination(url: str) -> str:
     return page.hostname or "<unknown>"
 
 
+def _is_visure_selection(url: str) -> bool:
+    return _matches_page(url, VISURE_ENTRY_URL) or _matches_page(url, VISURE_URL)
+
+
 async def recover_active_session(browser: SisterBrowser, destination: str) -> str:
     if not _matches_page(destination, ACTIVE_SESSION_URL):
         return destination
@@ -102,7 +107,7 @@ async def open_sister_session(browser: SisterBrowser) -> None:
     destination = await browser.navigate(OPEN_SISTER_URL, wait_for_redirect=True)
     destination = await recover_active_session(browser, destination)
     at_services = _matches_page(destination, SISTER_SERVICES_URL)
-    expected = at_services or _matches_page(destination, PRIVACY_URL) or _matches_page(destination, VISURE_URL)
+    expected = at_services or _matches_page(destination, PRIVACY_URL) or _is_visure_selection(destination)
     logger.info(
         "step=3 phase=open_sister check=sister_destination matched=%s destination=%s",
         expected, _log_destination(destination),
@@ -121,7 +126,7 @@ async def open_sister_session(browser: SisterBrowser) -> None:
         logger.info("step=3.1 phase=optional_conferma action=navigate_privacy")
         destination = await browser.navigate(PRIVACY_URL)
     at_privacy = _matches_page(destination, PRIVACY_URL)
-    past_privacy = _matches_page(destination, VISURE_URL)
+    past_privacy = _is_visure_selection(destination)
     logger.info(
         "step=3.1 phase=optional_conferma check=privacy_destination matched=%s destination=%s",
         at_privacy or past_privacy, _log_destination(destination),
@@ -135,7 +140,7 @@ async def identify_job_checkpoint(browser: SisterBrowser) -> SisterCheckpoint | 
     checkpoint = None
     if _matches_page(destination, PRIVACY_URL):
         checkpoint = SisterCheckpoint.PRIVACY
-    elif _matches_page(destination, VISURE_URL):
+    elif _is_visure_selection(destination):
         checkpoint = SisterCheckpoint.SERVICE_SELECTION
     elif _matches_page(destination, SALERNO_RETURN_URL):
         checkpoint = SisterCheckpoint.SALERNO_RETURN
@@ -147,9 +152,9 @@ async def identify_job_checkpoint(browser: SisterBrowser) -> SisterCheckpoint | 
 
 
 async def open_visure_service(browser: SisterBrowser) -> SisterState:
-    logger.info("step=4 phase=visure action=navigate target=%s", _log_destination(VISURE_URL))
+    logger.info("step=4 phase=visure action=navigate target=%s", _log_destination(VISURE_ENTRY_URL))
     try:
-        destination = await browser.navigate(VISURE_URL)
+        destination = await browser.navigate(VISURE_ENTRY_URL)
     except ConnectionError as error:
         logger.warning(
             "step=4.1 phase=visure_access outcome=manual_action_required error_type=%s",
@@ -157,7 +162,7 @@ async def open_visure_service(browser: SisterBrowser) -> SisterState:
         )
         return SisterState.MANUAL_ACTION
 
-    ready = _matches_page(destination, VISURE_URL)
+    ready = _is_visure_selection(destination)
     logger.info(
         "step=4 phase=visure check=destination matched=%s destination=%s",
         ready, _log_destination(destination),
@@ -172,7 +177,7 @@ async def open_visure_service(browser: SisterBrowser) -> SisterState:
 async def apply_provincial_office(browser: SisterBrowser, province: str) -> None:
     phase = "provincial_office"
     destination = await browser.current_url()
-    at_visure = _matches_page(destination, VISURE_URL)
+    at_visure = _is_visure_selection(destination)
     logger.info(
         "step=5 phase=%s check=visure_destination matched=%s destination=%s",
         phase, at_visure, _log_destination(destination),
@@ -180,8 +185,9 @@ async def apply_provincial_office(browser: SisterBrowser, province: str) -> None
     if not at_visure:
         raise SisterCheckError("Sister is not on the Visure service selection page.")
 
-    logger.info("step=5 phase=%s action=select_office office=%s", phase, province)
-    selected = await browser.select_labeled_option(PROVINCE_LABEL, province)
+    option = f"{province} Territorio" if _matches_page(destination, VISURE_ENTRY_URL) else province
+    logger.info("step=5 phase=%s action=select_office option=%s", phase, option)
+    selected = await browser.select_labeled_option(PROVINCE_LABEL, option)
     logger.info("step=5 phase=%s check=office_selected matched=%s", phase, selected)
     if not selected:
         raise SisterCheckError(f"Could not verify {province} in the provincial office dropdown.")
